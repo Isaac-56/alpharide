@@ -17,6 +17,12 @@ if (gradle.startParameter.taskNames.any { it.toLowerCase().contains("release") }
     throw new GradleException("Release signing is missing. Configure android/key.properties with the existing production keystore. Debug/profile builds remain available for testing.")
 }
 
+def alphaPlaces = new Properties()
+def alphaPlacesFile = rootProject.file("places.properties")
+if (alphaPlacesFile.exists()) {
+    alphaPlacesFile.withInputStream { alphaPlaces.load(it) }
+}
+
 android {
     namespace = "com.alpharideapp.passengerapp"
 
@@ -34,6 +40,7 @@ android {
 
     defaultConfig {
         applicationId = "com.alpharideapp.passengerapp"
+        manifestPlaceholders["ALPHA_PLACES_KEY"] = alphaPlaces.getProperty("PLACES_API_KEY", "")
 
         minSdkVersion = flutter.minSdkVersion
         targetSdk = 36

@@ -26,7 +26,7 @@ class AlphaPlaces(private val context: Context, messenger: BinaryMessenger) {
                 if (!Places.isInitialized()) {
                     val metadata = context.packageManager.getApplicationInfo(context.packageName,
                         PackageManager.GET_META_DATA).metaData
-                    val key = metadata.getString("com.google.android.geo.API_KEY")
+                    val key = metadata.getString("com.alpharide.places.API_KEY")?.takeIf { it.isNotBlank() }
                         ?: throw IllegalStateException("Missing Android Places key")
                     Places.initializeWithNewPlacesApiEnabled(context, key)
                 }

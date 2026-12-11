@@ -41,6 +41,42 @@ function mapsPatch(key, packageName) {
     },
   } };
 }
+function placesRestrictions(packageName, certificates = []) {
+  const hashes = new Set([SHA1, ...certificates.filter(c => c.certType === 'SHA_1').map(c => normalize(c.shaHash))]);
+  return {
+    androidKeyRestrictions: { allowedApplications: [...hashes].filter(h => /^[A-F0-9]{40}$/.test(h))
+      .map(sha1Fingerprint => ({ packageName, sha1Fingerprint })) },
+    apiTargets: [{ service: 'places.googleapis.com' }],
+  };
+}
+async function ensurePlacesKey(api, app, certificates, apply) {
+  const parent = `projects/${NUMBER}/locations/global`;
+  const name = `${parent}/keys/alpha-passenger-places-android`;
+  const url = `https://apikeys.googleapis.com/v2/${name}`;
+  let key = await api(url, 'GET', undefined, true);
+  if (!key) {
+    if (!apply) return null;
+    let operation = await api(`https://apikeys.googleapis.com/v2/${parent}/keys?keyId=alpha-passenger-places-android`, 'POST', {
+      displayName: 'AlphaRide Android autocomplete', restrictions: placesRestrictions(app.package, certificates),
+    });
+    for (let i = 0; !operation.done && i < 30; i++) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      operation = await api(`https://apikeys.googleapis.com/v2/${operation.name}`);
+    }
+    if (!operation.done || operation.error) throw new Error('Android Places key creation was not confirmed. Rerun to check its state.');
+    key = await api(url);
+  }
+  const restrictions = key.restrictions || {};
+  if (!restrictions.androidKeyRestrictions?.allowedApplications?.some(a => a.packageName === app.package && normalize(a.sha1Fingerprint) === SHA1) ||
+      restrictions.apiTargets?.length !== 1 || restrictions.apiTargets[0].service !== 'places.googleapis.com' || restrictions.apiTargets[0].methods?.length) {
+    throw new Error('The dedicated Android Places key has unexpected restrictions. Its existing configuration was preserved.');
+  }
+  if (!apply) return true;
+  const value = await api(`${url}/keyString`);
+  if (!/^AIza[\w-]+$/.test(value.keyString || '')) throw new Error('Android Places key could not be read.');
+  fs.writeFileSync(path.join(app.repo, 'android/places.properties'), `PLACES_API_KEY=${value.keyString}\n`, { mode: 0o600 });
+  return true;
+}
 function readConfig(repo, app) {
   const google = JSON.parse(fs.readFileSync(path.join(repo, 'android/app/google-services.json'), 'utf8'));
   const client = google.client.find(c => c.client_info?.android_client_info?.package_name === app.package);
@@ -161,6 +197,11 @@ async function main() {
         console.log(`${app.label}: ${apply ? 'added' : 'needs'} release ${certType} in Firebase.`);
       }
     }
+    if (app.package === 'com.alpharideapp.passengerapp') {
+      const configured = await ensurePlacesKey(api, app, certs.certificates || [], apply);
+      if (!configured) changes++;
+      console.log(`AlphaRide: ${configured ? 'configured' : 'needs'} dedicated Android Places key; existing Maps and Firebase keys are unchanged.`);
+    }
     const name = `projects/${NUMBER}/apps/${app.id}/playIntegrityConfig`;
     const url = `https://firebaseappcheck.googleapis.com/v1/${name}`;
     const config = await api(url, 'GET', undefined, true) || { name };
@@ -185,19 +226,7 @@ async function main() {
           !key.restrictions.apiTargets.some(t => t.service === 'maps-android-backend.googleapis.com' && !t.methods?.length)) {
         throw new Error(`${app.label}: Maps SDK for Android is excluded by this key's API restrictions. Add it in Google Cloud Credentials; existing service restrictions were preserved.`);
       }
-      let keyPatch = mapsPatch(key, app.package);
-      if (purpose === 'Maps' && app.package === 'com.alpharideapp.passengerapp') {
-        // Native autocomplete uses only an Android-restricted client key.
-        if (!key.restrictions?.androidKeyRestrictions) {
-          throw new Error('AlphaRide: restrict the Maps key to your Android apps and certificates before using native Places. Shared unrestricted keys were not changed.');
-        }
-        const targets = key.restrictions.apiTargets || [];
-        if (targets.length && !targets.some(t => t.service === 'places.googleapis.com' && !t.methods?.length)) {
-          if (!key.etag) throw new Error('Places key update needs a concurrency token.');
-          keyPatch ||= { name: key.name, etag: key.etag, restrictions: { ...key.restrictions } };
-          keyPatch.restrictions.apiTargets = [...targets.filter(t => t.service !== 'places.googleapis.com'), { service: 'places.googleapis.com' }];
-        }
-      }
+      const keyPatch = mapsPatch(key, app.package);
       if (keyPatch) {
         changes++;
         if (apply) {
@@ -220,6 +249,6 @@ async function main() {
   console.log('Configuration checks complete. Actual device attestation and map delivery still need a phone test.');
   if (apply && changes) console.log(`Previous settings saved in ${backup}`);
 }
-module.exports = { integrityPatch, mapsPatch, normalize, SHA1, SHA256, readConfig };
+module.exports = { integrityPatch, mapsPatch, normalize, SHA1, SHA256, readConfig, placesRestrictions, ensurePlacesKey };
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
 

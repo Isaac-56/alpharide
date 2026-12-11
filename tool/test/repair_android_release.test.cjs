@@ -30,3 +30,34 @@ test('other platform restrictions cannot be replaced and unrestricted shared key
   assert.equal(mapsPatch({ restrictions: { apiTargets: [{ service: 'example' }] } }, 'p'), null);
   assert.throws(() => mapsPatch({ restrictions: { androidKeyRestrictions: {} } }, 'p'), /concurrency/);
 });
+
+test('Places key is isolated to the passenger package and Places API, with bounded certificate inputs', () => {
+  const { placesRestrictions } = require('../repair_android_release.cjs');
+  const result = placesRestrictions('com.alpharideapp.passengerapp', [
+    { certType: 'SHA_1', shaHash: SHA1.match(/../g).join(':') },
+    { certType: 'SHA_256', shaHash: 'F'.repeat(64) },
+    { certType: 'SHA_1', shaHash: 'bad' },
+  ]);
+  assert.deepEqual(result.apiTargets, [{ service: 'places.googleapis.com' }]);
+  assert.deepEqual(result.androidKeyRestrictions.allowedApplications,
+    [{ packageName: 'com.alpharideapp.passengerapp', sha1Fingerprint: SHA1 }]);
+});
+test('repeated Places setup reuses the restricted key instead of creating duplicates', async () => {
+  const { ensurePlacesKey, placesRestrictions } = require('../repair_android_release.cjs');
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'alpha-places-test-'));
+  fs.mkdirSync(path.join(repo, 'android'));
+  const app = { repo, package: 'com.alpharideapp.passengerapp' };
+  let created = 0, exists = false;
+  const api = async (url, method) => {
+    if (method === 'POST') { created++; exists = true; return { done: true }; }
+    if (url.endsWith('/keyString')) return { keyString: 'AIzaTEST_ONLY_NOT_A_REAL_KEY' };
+    return exists ? { restrictions: placesRestrictions(app.package) } : null;
+  };
+  try {
+    await ensurePlacesKey(api, app, [], true);
+    await ensurePlacesKey(api, app, [], true);
+    assert.equal(created, 1);
+    assert.match(fs.readFileSync(path.join(repo, 'android/places.properties'), 'utf8'), /^PLACES_API_KEY=AIzaTEST_ONLY/);
+  } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+});
