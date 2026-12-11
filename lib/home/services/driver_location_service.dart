@@ -81,7 +81,7 @@ class DriverLocationService {
         if (rows is List) {
           for (final Object? row in rows) {
             if (row is! Map) {
-              return;
+              continue;
             }
             final DriverLocationModel driver = DriverLocationModel.fromMap(
               row['driverId']?.toString() ?? '',

@@ -5,6 +5,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:passengerapp/home/services/driver_location_service.dart';
 
 void main() {
+  testWidgets('slow polls never overlap and cancellation prevents further work', (tester) async {
+    int requests = 0;
+    final pending = Completer<dynamic>();
+    final service = DriverLocationService(invoke: (_, __) { requests++; return pending.future; });
+    final subscription = service.watchOnlineDrivers(
+      latitude: () => 4.85, longitude: () => 31.58, assignedDriverId: () => null,
+    ).listen((_) {});
+    await tester.pump(const Duration(seconds: 10));
+    expect(requests, 1);
+    await subscription.cancel();
+    pending.complete({'drivers': []});
+    await tester.pump(const Duration(seconds: 10));
+    expect(requests, 1);
+  });
+
   test(
     'nearby maps use the bounded server endpoint without a driver identity',
     () async {
@@ -113,3 +128,4 @@ void main() {
     },
   );
 }
+

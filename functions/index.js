@@ -986,6 +986,12 @@ exports.calculateRoute = onCall(
   async (request) => {
     try {
       const userId = requireAuthenticatedUser(request);
+      if (request.data?.warmup === true) {
+        await enforceRoutePreviewLimit(userId);
+        await accountingConfig();
+        return { ready: true };
+      }
+      const startedAt = Date.now();
       const input = validateRoutePreviewInput(request.data);
       const cacheKey = routePreviewCacheKey(input.origin, input.destination);
       const cachedRoute = routePreviewCache.get(cacheKey);
@@ -1025,6 +1031,7 @@ exports.calculateRoute = onCall(
         distanceMeters: route.distanceMeters, durationSeconds: route.durationSeconds,
         createdAtMs: Date.now(),
       });
+      logger.info("route_preview_ready", { elapsedMs: Date.now() - startedAt, cached: Boolean(cachedRoute) });
       return {
         distanceMeters: route.distanceMeters,
         durationSeconds: route.durationSeconds,

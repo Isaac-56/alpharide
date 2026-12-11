@@ -69,7 +69,8 @@ flutter {
 }
 
 dependencies {
-    implementation "com.google.android.libraries.places:places:6.1.0"
+    // New Places API with Kotlin 2.2 and Android 6 compatibility.
+    implementation "com.google.android.libraries.places:places:4.4.1"
     implementation platform("com.google.firebase:firebase-bom:32.2.0")
 }
 

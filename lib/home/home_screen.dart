@@ -93,6 +93,9 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _loadUser();
     _checkPermission();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _auth.currentUser != null) unawaited(_directionsService.warmUp());
+    });
   }
 
   @override
@@ -1077,5 +1080,6 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 }
+
 
 

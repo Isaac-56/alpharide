@@ -23,7 +23,25 @@ The process stops on failures, including permission errors. Some changes may alr
 
 ## Deployment and validation
 
-The passenger first-letter search change requires deploying `passengerSearchPlaces`; shipping the APK alone is insufficient. The script deploys only that changed function. It never requests a paid OTP or sends APKs to anyone.
+The December phase 1 release requires both APKs and the backend functions listed in `prepare_whatsapp_release.ps1`. The list includes route calculation, booking, nearby locations, driver availability, offer responses, the durable dispatch trigger/worker, and account cleanup. Shipping APKs alone does not install these changes. Reserved minimum instances remain zero.
+
+Android autocomplete now uses the Places SDK (New), with the existing Android Maps key. The repair tool enables Places API (New) and adds it to that key's API targets while preserving the other targets, applications and certificate hashes. It refuses to use an unrestricted shared key for Places; configure a dedicated Android-restricted Maps/Places key if necessary. The server Routes credential is never copied into an APK.
+
+Home loads the route service in the background once before the user chooses a destination. This is one ordinary function invocation, not a paid reservation, and does not issue a Google route query. Fresh server route previews are reused for booking for five minutes when the authenticated passenger and endpoints match; the current pricing policy is still checked. Booking returns after its transaction commits, and the Firestore trigger/Cloud Tasks queue performs driver matching durably.
+
+Nearby positions remain approximate. Co-located cars are separated visually within about 28 metres so four eligible drivers do not overlap as one. Only approved, funded, online, fresh and unassigned drivers appear. Hidden/background passenger maps pause polling; active maps request at a two-second cadence with no overlapping calls.
+
+Pending driver offers sound at full app gain every three seconds using the phone's ring volume. They stop on response, cancellation, expiry or disposal; a failed response permits the pending offer to sound again. The online location service already holds a wake lock while sharing location. Force-stopped apps, disabled notifications, silent mode, and OS volume settings cannot be overridden by this feature.
+
+Acceptance checks before sending to the wider pilot:
+1. On a release APK, type individual letters, replace the query rapidly, select a suggestion, and verify that a stale response never replaces the latest query.
+2. Time selection-to-fare and confirmation-to-search separately. Cloud logs contain `route_preview_ready` with elapsed milliseconds; a fresh preview must avoid a second Google Routes request at booking.
+3. Use four distinct approved driver accounts with positive wallets, no active ride and fresh GPS. Put them in the same area; confirm four markers, then go offline on each and observe removal. Assigned tracking must remain precise.
+4. Toggle Online then cancel while connecting; repeat after a wallet refresh and reconnect. The switch must never claim Live before the write is acknowledged.
+5. Let an offer ring more than once; accept, decline, cancel from the passenger, and allow expiry in separate tests. Check foreground and background while the driver is online.
+6. Repeat on an older Android device. Record the app version and timings, not just whether a spinner appeared.
+
+The script never requests a paid OTP or sends APKs to anyone.
 
 New APKs use the same signing certificate and can update the previously installed release versions. Do not uninstall just to collect diagnostics. Each app shows a safe support reference (`AC-REJECTED`, `AC-WAIT`, `AC-NETWORK`, `AC-PROVIDER` or `AC-BACKEND`) if verification fails; the tester can send a screenshot without ADB or debug tokens.
 

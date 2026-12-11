@@ -2,9 +2,34 @@ import 'dart:async';
 
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:passengerapp/home/services/places_service.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('Android autocomplete and details use native SDK with one session', () async {
+    const channel = MethodChannel('alpha/places');
+    final calls = <MethodCall>[];
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return call.method == 'passengerSearchPlaces'
+          ? {'results': [{'placeId': 'id', 'primaryText': 'Airport'}]}
+          : {'latitude': 4.86, 'longitude': 31.6, 'address': 'Juba Airport'};
+      });
+    try {
+      final service = PlacesService();
+      expect((await service.searchPlaces('a', 4.85, 31.6)).single.mainText, 'Airport');
+      await service.getPlaceDetails('id');
+      expect(calls.map((c) => c.method), ['passengerSearchPlaces', 'passengerGetPlace']);
+      expect((calls[0].arguments as Map)['sessionToken'], (calls[1].arguments as Map)['sessionToken']);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+    }
+  });
   test('duplicate searches share a request and repeated text uses cached results', () async {
     var calls = 0;
     final response = Completer<Object?>();
@@ -157,4 +182,5 @@ void main() {
     },
   );
 }
+
 

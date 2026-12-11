@@ -24,8 +24,8 @@ Assert-Command 'Release configuration needs attention. Stop here and send the sh
 
 npm --prefix functions ci
 Assert-Command 'Backend dependency installation failed.'
-firebase deploy --only 'functions:passengerSearchPlaces,functions:passengerGetPlace,functions:calculateRoute,functions:createRide,functions:passengerNearbyDrivers,functions:prepareDriverAvailability,functions:scheduleRideDispatch,functions:processRideDispatch' --project alpha-ride-29708
-Assert-Command 'First-letter search backend deployment failed.'
+firebase deploy --only 'functions:passengerSearchPlaces,functions:passengerGetPlace,functions:calculateRoute,functions:createRide,functions:passengerNearbyDrivers,functions:prepareDriverAvailability,functions:scheduleRideDispatch,functions:processRideDispatch,functions:retryRideDispatch,functions:acceptRideOffer,functions:rejectRideOffer,functions:passengerAssignedDriverLocation,functions:adminDeleteAccount' --project alpha-ride-29708
+Assert-Command 'Phase 1 backend deployment failed.'
 
 foreach ($app in $apps) {
     Set-Location (Join-Path $app.Repo 'android')
