@@ -1018,6 +1018,13 @@ exports.calculateRoute = onCall(
         }),
       );
 
+      // One bounded, server-only quote per passenger, shared across function
+      // instances. Never accept distance or price supplied by the client.
+      await db.collection("passenger_route_quotes").doc(userId).set({
+        origin: input.origin, destination: input.destination,
+        distanceMeters: route.distanceMeters, durationSeconds: route.durationSeconds,
+        createdAtMs: Date.now(),
+      });
       return {
         distanceMeters: route.distanceMeters,
         durationSeconds: route.durationSeconds,
@@ -1041,8 +1048,11 @@ exports.createRide = onCall(
   async (request) => {
     try {
       const passengerId = requireAuthenticatedUser(request);
-      await require("./secure_callable").requestSecurity().limit(passengerId, "create_ride", 8, 60000);
-      const role = await db.collection("account_roles").doc(passengerId).get();
+      const [role, quoteSnapshot] = await Promise.all([
+        db.collection("account_roles").doc(passengerId).get(),
+        db.collection("passenger_route_quotes").doc(passengerId).get(),
+        require("./secure_callable").requestSecurity().limit(passengerId, "create_ride", 8, 60000),
+      ]);
       if (role.get("role") !== "passenger" || role.get("deletionPending") === true) {
         throw new HttpsError("permission-denied", "Complete passenger registration before requesting a ride.");
       }
@@ -1051,7 +1061,8 @@ exports.createRide = onCall(
         ? request.auth.token.phone_number.trim()
         : "";
       const [route, accountingConfigSnapshot] = await Promise.all([
-        computeTrustedRoute(input.pickup, input.destination),
+        require("./route_quote").reusableRouteQuote(quoteSnapshot.data(), input.pickup, input.destination)
+          || computeTrustedRoute(input.pickup, input.destination),
         db.collection("platform_config").doc("accounting").get(),
       ]);
       const accountingConfig = accountingConfigSnapshot.exists
@@ -1147,32 +1158,9 @@ exports.createRide = onCall(
         });
       });
 
-      let status = "requested";
-      try {
-        status = await dispatchRide({
-          rideId: rideRef.id,
-          passengerId,
-          pickup: input.pickup,
-          destination: input.destination,
-          rideOptionId: input.rideOptionId,
-          requiredVehicleType: input.rideOptionId,
-          paymentMethod: input.paymentMethod,
-          estimatedFare,
-          commissionBps,
-        });
-      } catch (dispatchError) {
-        logger.error("Initial ride dispatch failed", {
-          rideId: rideRef.id,
-          error: dispatchError,
-        });
-        await rideRef
-          .update({
-            dispatchState: "error",
-            dispatchAttemptedAt: FieldValue.serverTimestamp(),
-            updatedAt: FieldValue.serverTimestamp(),
-          })
-          .catch(() => {});
-      }
+      // The rides write triggers scheduleRideDispatch, which persists a task.
+      // Do not make the passenger wait for fleet lookup and push delivery.
+      const status = "requested";
 
       return {
         rideId: rideRef.id,
@@ -1642,6 +1630,7 @@ exports.expireRideOffers = onSchedule(
     }
   },
 );
+
 
 
 

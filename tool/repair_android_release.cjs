@@ -136,7 +136,7 @@ async function main() {
     }
     if (!operation.done || operation.error) throw new Error('Cloud operation did not complete successfully. Rerun to read the current state.');
   }
-  for (const service of ['apikeys.googleapis.com', 'firebaseappcheck.googleapis.com', 'firebase.googleapis.com', 'playintegrity.googleapis.com', 'maps-android-backend.googleapis.com']) {
+  for (const service of ['apikeys.googleapis.com', 'firebaseappcheck.googleapis.com', 'firebase.googleapis.com', 'playintegrity.googleapis.com', 'maps-android-backend.googleapis.com', 'places.googleapis.com']) {
     const url = `https://serviceusage.googleapis.com/v1/projects/${NUMBER}/services/${service}`;
     const current = await api(url);
     if (current.state !== 'ENABLED') {
@@ -185,7 +185,19 @@ async function main() {
           !key.restrictions.apiTargets.some(t => t.service === 'maps-android-backend.googleapis.com' && !t.methods?.length)) {
         throw new Error(`${app.label}: Maps SDK for Android is excluded by this key's API restrictions. Add it in Google Cloud Credentials; existing service restrictions were preserved.`);
       }
-      const keyPatch = mapsPatch(key, app.package);
+      let keyPatch = mapsPatch(key, app.package);
+      if (purpose === 'Maps' && app.package === 'com.alpharideapp.passengerapp') {
+        // Native autocomplete uses only an Android-restricted client key.
+        if (!key.restrictions?.androidKeyRestrictions) {
+          throw new Error('AlphaRide: restrict the Maps key to your Android apps and certificates before using native Places. Shared unrestricted keys were not changed.');
+        }
+        const targets = key.restrictions.apiTargets || [];
+        if (targets.length && !targets.some(t => t.service === 'places.googleapis.com' && !t.methods?.length)) {
+          if (!key.etag) throw new Error('Places key update needs a concurrency token.');
+          keyPatch ||= { name: key.name, etag: key.etag, restrictions: { ...key.restrictions } };
+          keyPatch.restrictions.apiTargets = [...targets.filter(t => t.service !== 'places.googleapis.com'), { service: 'places.googleapis.com' }];
+        }
+      }
       if (keyPatch) {
         changes++;
         if (apply) {
@@ -210,3 +222,4 @@ async function main() {
 }
 module.exports = { integrityPatch, mapsPatch, normalize, SHA1, SHA256, readConfig };
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
+

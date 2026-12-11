@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../../models/prediction_model.dart';
 
@@ -15,6 +17,7 @@ class PlacesService {
     : _functions = functions,
       _invokeOverride = invoke;
 
+  static const MethodChannel _nativePlaces = MethodChannel('alpha/places');
   final FirebaseFunctions? _functions;
   final PlacesInvoker? _invokeOverride;
   String? _sessionToken;
@@ -45,6 +48,10 @@ class PlacesService {
     if (error is TimeoutException) {
       return 'Location search took too long. Retry or choose a point on the map.';
     }
+    if (error is PlatformException) {
+      return 'Location search is unavailable. Retry or choose a point on the map. '
+          'Support code: ${error.code}.';
+    }
     if (error is FirebaseFunctionsException) {
       switch (error.code) {
         case 'unauthenticated':
@@ -66,6 +73,15 @@ class PlacesService {
 
   Future<Object?> _invoke(String name, Map<String, dynamic> data) async {
     if (_invokeOverride != null) return _invokeOverride(name, data);
+    // Native Places avoids a cold Cloud Function and Firestore authorization
+    // transaction for each letter. Tests and non-Android clients keep the proxy.
+    if (_functions == null && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        return await _nativePlaces.invokeMethod<Object?>(name, data);
+      } on MissingPluginException {
+        // Compatibility with older embedded engines, not network-error retries.
+      }
+    }
     final FirebaseFunctions functions =
         _functions ?? FirebaseFunctions.instanceFor(region: 'africa-south1');
     final HttpsCallableResult<dynamic> result = await functions
@@ -181,4 +197,5 @@ class PlacesService {
     };
   }
 }
+
 

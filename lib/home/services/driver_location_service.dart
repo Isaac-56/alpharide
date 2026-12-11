@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_functions/cloud_functions.dart';
 
 import '../../models/driver_location_model.dart';
@@ -36,8 +38,18 @@ class DriverLocationService {
     required double Function() longitude,
     required String? Function() assignedDriverId,
     bool Function()? isActive,
-  }) async* {
-    while (isActive?.call() ?? true) {
+  }) {
+    late final StreamController<List<DriverLocationModel>> controller;
+    Timer? timer;
+    bool stopped = false;
+    Future<void> poll() async {
+      if (stopped) return;
+      if (stopped || !(isActive?.call() ?? true)) {
+        timer = Timer(const Duration(seconds: 2), poll);
+        return;
+      }
+      final Stopwatch elapsed = Stopwatch()..start();
+      bool changed = false;
       final String? selected = assignedDriverId();
       final double requestedLatitude = latitude();
       final double requestedLongitude = longitude();
@@ -53,14 +65,15 @@ class DriverLocationService {
                 }
               : <String, dynamic>{'driverId': selected},
         );
-        if (!(isActive?.call() ?? true)) {
+        if (stopped || !(isActive?.call() ?? true)) {
           return;
         }
         // Never apply a late nearby/old-trip response after the filter changed.
         if (selected != assignedDriverId() ||
             requestedLatitude != latitude() ||
             requestedLongitude != longitude()) {
-          continue;
+          changed = true;
+          return;
         }
         final Object? raw = response;
         final Object? rows = raw is Map ? raw['drivers'] : null;
@@ -68,7 +81,7 @@ class DriverLocationService {
         if (rows is List) {
           for (final Object? row in rows) {
             if (row is! Map) {
-              continue;
+              return;
             }
             final DriverLocationModel driver = DriverLocationModel.fromMap(
               row['driverId']?.toString() ?? '',
@@ -79,12 +92,25 @@ class DriverLocationService {
             }
           }
         }
-        yield List<DriverLocationModel>.unmodifiable(drivers);
+        controller.add(List<DriverLocationModel>.unmodifiable(drivers));
       } on FirebaseFunctionsException {
         // Drop stale markers and retry; never fall back to the private feed.
-        yield const <DriverLocationModel>[];
+        if (!stopped) controller.add(const <DriverLocationModel>[]);
+      } catch (error, stack) {
+        if (!stopped) controller.addError(error, stack);
+      } finally {
+        if (!stopped) {
+          // Fixed cadence, no overlapping requests, immediate cancellation.
+          final int remaining = changed ? 0 : (2000 - elapsed.elapsedMilliseconds).clamp(100, 2000);
+          timer = Timer(Duration(milliseconds: remaining), poll);
+        }
       }
-      await Future<void>.delayed(Duration(seconds: selected == null ? 5 : 2));
     }
+    controller = StreamController<List<DriverLocationModel>>(
+      onListen: poll,
+      onCancel: () { stopped = true; timer?.cancel(); },
+    );
+    return controller.stream;
   }
 }
+

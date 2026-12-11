@@ -603,6 +603,12 @@ class _DriverSearchScreenState extends State<DriverSearchScreen>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _liveDrivers.setViewActive(TickerMode.of(context));
+  }
+
+  @override
   void dispose() {
     _dispatchRetryTimer?.cancel();
     _driverPhotoRetry?.cancel();
@@ -1453,4 +1459,5 @@ class RideCompletionReceipt extends StatelessWidget {
     );
   }
 }
+
 

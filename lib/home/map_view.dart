@@ -45,6 +45,12 @@ class _MapViewState extends State<MapView> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _liveDrivers.setViewActive(TickerMode.of(context));
+  }
+
+  @override
   void dispose() {
     _liveDrivers
       ..removeListener(_refreshDriverMarkers)
@@ -82,3 +88,4 @@ class _MapViewState extends State<MapView> {
     );
   }
 }
+

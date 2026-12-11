@@ -14,6 +14,7 @@ import io.flutter.embedding.android.FlutterActivity
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        AlphaPlaces(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         val manager = getSystemService(NotificationManager::class.java)
         // Resolve by stable resource name; the R.raw reference also retains the
         // approved audio when release resource shrinking is enabled.
@@ -67,3 +68,4 @@ class MainActivity : FlutterActivity() {
             }
     }
 }
+

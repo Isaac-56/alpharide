@@ -283,8 +283,10 @@ exports.prepareDriverAvailability = onCall(
         );
       }
 
-      const activeRideId = await prepareDriverActiveRide(driverId);
-      await realtimeDb.ref(`driver_location_access/${driverId}`).set(true);
+      const [activeRideId] = await Promise.all([
+        prepareDriverActiveRide(driverId),
+        realtimeDb.ref(`driver_location_access/${driverId}`).set(true),
+      ]);
       return { driverId, vehicleType, activeRideId };
     } catch (error) {
       if (error instanceof HttpsError) throw error;
@@ -1016,4 +1018,5 @@ exports.releaseFinishedDriverPresence = onDocumentDeleted(
     await syncDriverPresenceRide(event.params.driverId, rideId, true);
   },
 );
+
 

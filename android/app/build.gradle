@@ -69,6 +69,8 @@ flutter {
 }
 
 dependencies {
+    implementation "com.google.android.libraries.places:places:6.1.0"
     implementation platform("com.google.firebase:firebase-bom:32.2.0")
 }
+
 

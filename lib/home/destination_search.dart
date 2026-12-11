@@ -93,7 +93,7 @@ class _DestinationSearchState extends State<DestinationSearch> {
     if (query.isEmpty || cached != null) return;
 
     _searchDebounce = Timer(
-      const Duration(milliseconds: 200),
+      const Duration(milliseconds: 120),
       () => _search(query, requestId),
     );
   }
@@ -708,6 +708,13 @@ class _DestinationSearchState extends State<DestinationSearch> {
                   },
                 ),
               ),
+            if (_predictions.isNotEmpty)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(24, 0, 24, 16),
+                  child: Text('Google Maps', style: TextStyle(fontSize: 14)),
+                ),
+              ),
             if (!_isSearching &&
                 hasQuery &&
                 _predictions.isEmpty &&
@@ -846,4 +853,5 @@ class _SearchResultTile extends StatelessWidget {
     );
   }
 }
+
 
