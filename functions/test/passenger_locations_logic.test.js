@@ -12,9 +12,15 @@ function harness(options = {}) {
     "drivers/driver": { reviewStatus: "approved", registration: { vehicleType: "Boda" }, ...options.profile },
     "driver_wallets/driver": { balance: 10000 },
     ...(options.lock ? { "active_driver_rides/driver": { rideId: "private-other-ride" } } : {}) };
+  const fleet = { driver: point };
+  for (let n = 1; n < (options.driverCount || 1); n++) {
+    fleet[`driver${n}`] = { ...point };
+    profiles[`drivers/driver${n}`] = { ...profiles['drivers/driver'] };
+    profiles[`driver_wallets/driver${n}`] = { balance: 10000 };
+  }
   const snapshot = path => ({ exists: Boolean(profiles[path]), data: () => profiles[path], get: key => profiles[path]?.[key] });
   const refs = []; const reads = [];
-  const query = { orderByChild() { return this; }, startAt() { return this; }, endAt() { return this; }, limitToFirst(n) { assert.equal(n, 200); return this; }, get: async () => ({ val: () => ({ driver: point }) }) };
+  const query = { orderByChild() { return this; }, startAt() { return this; }, endAt() { return this; }, limitToFirst(n) { assert.equal(n, 200); return this; }, get: async () => ({ val: () => fleet }) };
   const api = createPassengerLocations({ HttpsError, clock: () => now,
     limit: async () => {}, db: { collection: name => ({ doc: id => ({ path: `${name}/${id}`, get: async () => snapshot(`${name}/${id}`) }) }), getAll: async (...values) => { refs.push(...values); return values.map(ref => snapshot(ref.path)); } },
     realtimeDb: { ref: path => { reads.push(path); return path === "driver_locations" ? query : { get: async () => ({ val: () => point }) }; } } });
@@ -45,4 +51,12 @@ test("exact tracking requires the active passenger assignment and rejects other 
   const h = harness(); await assert.rejects(h.assigned("other"), e => e.code === "permission-denied"); assert.equal(h.reads.length, 0);
   const result = await h.assigned(); assert.equal(result.drivers[0].latitude, 4.851734); assert.equal(result.drivers[0].driverId, "driver");
   for (const ride of [{ passengerId: "someone-else" }, { status: "completed" }, { status: "cancelled" }]) assert.equal((await harness({ ride }).assigned()).drivers.length, 0);
+});
+
+
+test("four distinct approved funded accounts in one privacy cell all remain eligible", async () => {
+  const result = await harness({ driverCount: 4 }).nearby();
+  assert.equal(result.drivers.length, 4);
+  assert.equal(new Set(result.drivers.map(d => d.driverId)).size, 4);
+  assert.ok(result.drivers.every(d => d.latitude === 4.852 && d.longitude === 31.583));
 });

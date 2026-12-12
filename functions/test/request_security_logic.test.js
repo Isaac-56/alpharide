@@ -42,3 +42,23 @@ test("anonymous or other unverified Firebase accounts cannot spend server API bu
   await assert.rejects(harness({ user: { phoneNumber: "+211933333333" } }).guard(request), e => e.code === "permission-denied");
   await harness().guard({ auth: { uid: "staff", token: { auth_time: 100, admin: true } } });
 });
+
+
+test("independent guard checks start together and the handler waits for all", async () => {
+  const started = [];
+  let finishAuth;
+  const pendingAuth = new Promise(resolve => { finishAuth = resolve; });
+  const security = createRequestSecurity({ HttpsError,
+    auth: { getUser: () => { started.push("auth"); return pendingAuth; } },
+    db: { collection: name => ({ doc: () => ({ get: async () => { started.push("account"); return { get: () => false }; } }) }),
+      runTransaction: async work => { started.push("limit"); await work({ get: async () => ({ data: () => ({}) }), set: () => {} }); } },
+  });
+  let finished = false;
+  const guarded = security.guard(request).then(() => { finished = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(started, ["auth", "account", "limit"]);
+  assert.equal(finished, false);
+  finishAuth({ phoneNumber: "+211922222222" });
+  await guarded;
+  assert.equal(finished, true);
+});

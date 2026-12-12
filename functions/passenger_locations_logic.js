@@ -22,7 +22,7 @@ function createPassengerLocations({ db, realtimeDb, HttpsError, limit, clock = D
     const latitude = request.data?.latitude, longitude = request.data?.longitude;
     if (typeof latitude !== "number" || typeof longitude !== "number" || !Number.isFinite(latitude) || !Number.isFinite(longitude) ||
         Math.abs(latitude) > 90 || Math.abs(longitude) > 180) throw new HttpsError("invalid-argument", "Choose a valid map location.");
-    await limit(uid, "nearby_locations", 30, 60000);
+    await limit(uid, "nearby_locations", 60, 60000);
     const range = 12000 / 6371000 * 180 / Math.PI;
     const snapshot = await realtimeDb.ref("driver_locations").orderByChild("latitude")
       .startAt(Math.max(-90, latitude - range)).endAt(Math.min(90, latitude + range)).limitToFirst(200).get();
@@ -67,3 +67,4 @@ function createPassengerLocations({ db, realtimeDb, HttpsError, limit, clock = D
   return { nearby, assigned };
 }
 module.exports = { createPassengerLocations };
+

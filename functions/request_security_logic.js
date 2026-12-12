@@ -25,12 +25,16 @@ function createRequestSecurity({ db, auth, HttpsError, clock = Date.now }) {
       if (typeof ip === "string" && ip) await limit(ip, "anonymous", 120, 600000);
       return;
     }
-    let user;
-    try { user = await auth.getUser(uid); }
-    catch (error) {
-      if (error.code === "auth/user-not-found") throw new HttpsError("unauthenticated", "Sign in again to continue.");
-      throw error;
-    }
+    // All three checks must succeed before the handler runs. They have no
+    // dependency on one another; avoid three sequential network round trips.
+    const [user, account] = await Promise.all([
+      auth.getUser(uid).catch(error => {
+        if (error.code === "auth/user-not-found") throw new HttpsError("unauthenticated", "Sign in again to continue.");
+        throw error;
+      }),
+      db.collection("account_roles").doc(uid).get(),
+      limit(uid),
+    ]);
     const validAfter = Date.parse(user.tokensValidAfterTime || "");
     const authenticatedAt = Number(request.auth.token?.auth_time);
     if (user.disabled || (Number.isFinite(validAfter) && (!Number.isFinite(authenticatedAt) || authenticatedAt < Math.floor(validAfter / 1000)))) {
@@ -41,12 +45,11 @@ function createRequestSecurity({ db, auth, HttpsError, clock = Date.now }) {
     if (!staff && (typeof phone !== "string" || !/^\+[1-9]\d{6,14}$/.test(phone) || phone !== user.phoneNumber)) {
       throw new HttpsError("permission-denied", "A verified phone account is required.");
     }
-    const account = await db.collection("account_roles").doc(uid).get();
     if (account.get("deletionPending") === true || account.get("deleted") === true) {
       throw new HttpsError("permission-denied", "This account is no longer active.");
     }
-    await limit(uid);
   }
   return { guard, limit };
 }
 module.exports = { createRequestSecurity };
+

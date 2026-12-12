@@ -79,3 +79,11 @@ test('anonymous Firebase identities cannot read private data even with a matchin
   await seed(); const unverified = env.authenticatedContext('driver');
   await assertFails(getDoc(doc(unverified.firestore(), 'driver_wallets/driver')));
 });
+
+
+test('server route quotes cannot be read or forged by passengers', async () => {
+  const passenger = env.authenticatedContext('passenger', { phone_number: '+211944444444' });
+  const quote = doc(passenger.firestore(), 'passenger_route_quotes/passenger');
+  await assertFails(setDoc(quote, { distanceMeters: 1, durationSeconds: 1, createdAtMs: Date.now() }));
+  await assertFails(getDoc(quote));
+});

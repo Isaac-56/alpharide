@@ -82,9 +82,10 @@ class RideService {
     try {
       final HttpsCallable callable = _functions.httpsCallable(
         'getAssignedDriverPhoto',
+        options: HttpsCallableOptions(timeout: const Duration(seconds: 12)),
       );
       final HttpsCallableResult<dynamic> result = await callable.call<dynamic>(
-        <String, dynamic>{'rideId': rideId},
+        <String, dynamic>{'rideId': rideId, 'inlineOnly': true},
       );
       final Object? raw = result.data;
       if (raw is! Map) return null;
@@ -146,3 +147,4 @@ class RideService {
     );
   }
 }
+
