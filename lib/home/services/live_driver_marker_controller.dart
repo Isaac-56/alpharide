@@ -108,6 +108,8 @@ class LiveDriverMarkerController extends ChangeNotifier with WidgetsBindingObser
 
       return Marker(
         markerId: MarkerId('live-driver-${driver.driverId}'),
+        clusterManagerId: _driverIdFilter == null
+            ? const ClusterManagerId('nearby-drivers') : null,
         position: positions[driver.driverId] ?? driver.position,
         icon: icon,
         anchor: const Offset(0.5, 0.5),
@@ -218,6 +220,7 @@ class LiveDriverMarkerController extends ChangeNotifier with WidgetsBindingObser
 
       return BitmapDescriptor.bytes(
         bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
+        width: 32,
       );
     } finally {
       frame.image.dispose();

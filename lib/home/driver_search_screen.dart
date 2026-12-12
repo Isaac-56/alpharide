@@ -642,6 +642,17 @@ class _DriverSearchScreenState extends State<DriverSearchScreen>
                     zoom: 15.7,
                   ),
                   markers: <Marker>{..._markers, ..._liveDrivers.markers},
+                  clusterManagers: <ClusterManager>{
+                    ClusterManager(
+                      clusterManagerId: const ClusterManagerId('nearby-drivers'),
+                      onClusterTap: (cluster) async {
+                        final controller = await _mapController.future;
+                        if (mounted) await controller.animateCamera(
+                          CameraUpdate.newLatLngBounds(cluster.bounds, 80),
+                        );
+                      },
+                    ),
+                  },
                   polylines: _polylines,
                   myLocationButtonEnabled: false,
                   zoomControlsEnabled: false,

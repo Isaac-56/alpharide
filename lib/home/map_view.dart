@@ -27,6 +27,7 @@ class MapView extends StatefulWidget {
 
 class _MapViewState extends State<MapView> {
   late final LiveDriverMarkerController _liveDrivers;
+  GoogleMapController? _mapController;
 
   @override
   void initState() {
@@ -66,7 +67,18 @@ class _MapViewState extends State<MapView> {
   Widget build(BuildContext context) {
     return GoogleMap(
       initialCameraPosition: widget.initialCameraPosition,
-      onMapCreated: widget.onMapCreated,
+      onMapCreated: (controller) {
+        _mapController = controller;
+        widget.onMapCreated(controller);
+      },
+      clusterManagers: <ClusterManager>{
+        ClusterManager(
+          clusterManagerId: const ClusterManagerId('nearby-drivers'),
+          onClusterTap: (cluster) {
+            _mapController?.animateCamera(CameraUpdate.newLatLngBounds(cluster.bounds, 80));
+          },
+        ),
+      },
       onCameraMove: widget.onCameraMove,
       markers: <Marker>{
         ...widget.markers,
