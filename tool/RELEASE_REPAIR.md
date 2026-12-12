@@ -52,3 +52,15 @@ References:
 - https://firebase.google.com/docs/reference/appcheck/rest/v1/projects.apps.playIntegrityConfig
 - https://developers.google.com/maps/documentation/android-sdk/start
 - https://docs.cloud.google.com/api-keys/docs/reference/rest/v2/projects.locations.keys/patch
+
+## Phase 2: photos, next pickup and ride actions
+
+Deploy both assigned-photo callables and updateRideStatus with the APKs. Assigned photos are authorized on every request, resized to JPEG thumbnails no larger than 256 pixels per side, and cached by Storage object generation. New clients request inline thumbnails and do not wait for IAM URL signing. Existing approved originals remain intact. Missing or unapproved photos still use the fallback avatar.
+
+When the server removes the active passenger ride, Home clears the old destination, manual pickup and fare, and refreshes GPS. Coordinate updates do not wait for reverse geocoding; movement and foreground resume refresh the current-location suggestion. A manually selected pickup is preserved during an unfinished booking.
+
+Android autocomplete cancels superseded native requests. If a later request times out, matching existing suggestions remain selectable. Provider outages can still require retry or map selection; timeout text alone cannot establish the provider-side cause.
+
+Acceptance expires competing offers in the assignment transaction. Arrival and start actions skip unchanged presence writes, parallelize independent reads, and unlock when either the callable succeeds or a non-cached server snapshot confirms the requested status. Local pending writes never count as acknowledgement. Completing a trip still waits for the authoritative receipt and accounting. The status service warms once on an active ride without reserved instances.
+
+Additional device checks: verify both participant photos after acceptance; finish a ride, move, and check the next pickup; rapidly replace search text; test arrived/start with a delayed callable response and with denied access. Phase 2 is prepared for deployment, not deployed by editing this repository.

@@ -19,7 +19,15 @@ function passengerPhotoPath(profile, ride, bucketName) {
   return path && (path === expected || path.startsWith(ownedPrefix)) ? path : "";
 }
 
-function createRidePhotoLoader({ db, storage, auth, HttpsError }) {
+async function resizeRidePhoto(bytes) {
+  return require('sharp')(bytes, { limitInputPixels: 24000000 })
+    .rotate().resize(256, 256, { fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality: 78 }).toBuffer();
+}
+
+function createRidePhotoLoader({ db, storage, auth, HttpsError, resizePhoto = resizeRidePhoto }) {
+  // Authorization and object metadata are checked on every request, even on a hit.
+  const thumbnails = new Map();
   return async (request, kind) => {
     const uid = request.auth?.uid;
     if (!uid) throw new HttpsError("unauthenticated", "Sign in to view this profile photo.");
@@ -57,24 +65,32 @@ function createRidePhotoLoader({ db, storage, auth, HttpsError }) {
           !["image/jpeg", "image/png", "image/webp"].includes(metadata.contentType)) {
         throw new HttpsError("failed-precondition", "This profile image needs to be uploaded again.");
       }
-      const [bytes] = await bucket.file(path, { generation: metadata.generation }).download();
-      if (bytes.length > MAX_PHOTO_BYTES) throw new HttpsError("failed-precondition", "This profile image is too large.");
+      const cacheKey = `${path}:${metadata.generation}`;
+      let thumbnail = thumbnails.get(cacheKey);
+      if (!thumbnail) {
+        const [bytes] = await bucket.file(path, { generation: metadata.generation }).download();
+        if (bytes.length > MAX_PHOTO_BYTES) throw new HttpsError("failed-precondition", "This profile image is too large.");
+        thumbnail = await resizePhoto(bytes);
+        if (thumbnails.size >= 16) thumbnails.delete(thumbnails.keys().next().value);
+        thumbnails.set(cacheKey, thumbnail);
+      }
       // Older passenger APKs still read photoUrl. New APKs prefer the image
       // bytes, so missing IAM signing rights cannot break their photo display.
       let photoUrl = "";
       const expiresAtMillis = Date.now() + 10 * 60 * 1000;
       const file = bucket.file(path, { generation: metadata.generation });
-      if (kind === "driver" && typeof file.getSignedUrl === "function") {
+      if (request.data?.inlineOnly !== true && kind === "driver" && typeof file.getSignedUrl === "function") {
         try { [photoUrl] = await file.getSignedUrl({ action: "read", expires: expiresAtMillis }); }
         catch { /* Authenticated bytes remain available without a signer. */ }
       }
       return { photoUrl, expiresAtMillis: photoUrl ? expiresAtMillis : null,
-        contentType: metadata.contentType, imageBase64: bytes.toString("base64") };
+        contentType: "image/jpeg", imageBase64: thumbnail.toString("base64") };
     } catch (error) {
       if (Number(error.code) === 404) return { photoUrl: "", imageBase64: "" };
       throw error;
     }
   };
 }
-module.exports = { createRidePhotoLoader, passengerPhotoPath };
+module.exports = { createRidePhotoLoader, passengerPhotoPath, resizeRidePhoto };
+
 

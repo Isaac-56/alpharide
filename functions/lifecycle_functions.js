@@ -441,6 +441,7 @@ exports.updateRideStatus = onCall(
   async (request) => {
     try {
       const driverId = requireAuthenticatedDriver(request);
+      if (request.data?.warmup === true) return { ready: true };
       const rideId = validateRideId(request.data?.rideId);
       const requestedStatus = normalizeDriverRideStatus(request.data?.status);
       const completionPoint = requestedStatus === "completed" &&
@@ -515,16 +516,12 @@ exports.updateRideStatus = onCall(
         const activePassengerRef = db
           .collection("active_passenger_rides")
           .doc(passengerId);
-        const activeDriverSnapshot = await transaction.get(activeDriverRef);
-        const activePassengerSnapshot = await transaction.get(
-          activePassengerRef,
-        );
-        const walletSnapshot = transition.completed
-          ? await transaction.get(walletRef)
-          : null;
-        const walletTransactionSnapshot = transition.completed
-          ? await transaction.get(walletTransactionRef)
-          : null;
+        const [activeDriverSnapshot, activePassengerSnapshot, walletSnapshot, walletTransactionSnapshot] =
+          await Promise.all([
+            transaction.get(activeDriverRef), transaction.get(activePassengerRef),
+            transition.completed ? transaction.get(walletRef) : null,
+            transition.completed ? transaction.get(walletTransactionRef) : null,
+          ]);
 
         if (
           activeDriverSnapshot.exists &&
@@ -806,11 +803,10 @@ exports.updateRideStatus = onCall(
         resolvedStatus = transition.status;
       });
 
-      await syncDriverPresenceRide(
-        driverId,
-        rideId,
-        resolvedStatus === "completed",
-        completionPoint,
+      // Arrival/start do not change the presence's ride ID. Avoid rewriting it
+      // after the authoritative status transaction on every button press.
+      if (resolvedStatus === "completed") await syncDriverPresenceRide(
+        driverId, rideId, true, completionPoint,
       ).catch((presenceError) => {
         logger.warn("Could not synchronize active driver presence", {
           rideId,

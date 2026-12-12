@@ -3,6 +3,7 @@ package com.alpharideapp.passengerapp
 import android.content.Context
 import android.content.pm.PackageManager
 import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.libraries.places.api.Places
 import com.google.android.libraries.places.api.model.AutocompleteSessionToken
@@ -15,6 +16,7 @@ import io.flutter.plugin.common.MethodChannel
 
 /** Android-restricted SDK key only. Server Routes credentials stay on Firebase. */
 class AlphaPlaces(private val context: Context, messenger: BinaryMessenger) {
+    private var searchCancellation: CancellationTokenSource? = null
     private val sessions = linkedMapOf<String, AutocompleteSessionToken>()
     init {
         MethodChannel(messenger, "alpha/places").setMethodCallHandler { call, result ->
@@ -41,7 +43,11 @@ class AlphaPlaces(private val context: Context, messenger: BinaryMessenger) {
                 if (call.method == "passengerSearchPlaces") {
                     val lat = call.argument<Double>("latitude") ?: throw IllegalArgumentException()
                     val lng = call.argument<Double>("longitude") ?: throw IllegalArgumentException()
+                    searchCancellation?.cancel()
+                    val cancellation = CancellationTokenSource()
+                    searchCancellation = cancellation
                     val request = FindAutocompletePredictionsRequest.builder()
+                        .setCancellationToken(cancellation.token)
                         .setQuery(call.argument<String>("query") ?: "")
                         .setSessionToken(token)
                         .setLocationBias(RectangularBounds.newInstance(
@@ -54,7 +60,9 @@ class AlphaPlaces(private val context: Context, messenger: BinaryMessenger) {
                                 "primaryText" to prediction.getPrimaryText(null).toString(),
                                 "secondaryText" to prediction.getSecondaryText(null).toString())
                         }))
-                    }.addOnFailureListener(failure)
+                    }.addOnFailureListener(failure).addOnCanceledListener {
+                        result.error("places-cancelled", "Search replaced by newer input.", null)
+                    }
                 } else {
                     val placeId = call.argument<String>("placeId") ?: throw IllegalArgumentException()
                     val request = FetchPlaceRequest.builder(placeId,

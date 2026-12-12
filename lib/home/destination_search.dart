@@ -151,7 +151,7 @@ class _DestinationSearchState extends State<DestinationSearch> {
       }
 
       setState(() {
-        _predictions.clear();
+        // Keep matching suggestions usable if the new network request fails.
         _isSearching = false;
         _errorMessage = PlacesService.errorMessage(error);
       });

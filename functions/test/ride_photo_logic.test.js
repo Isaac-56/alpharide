@@ -16,10 +16,10 @@ function harness({ signer, auth } = {}) {
     download: async () => { downloaded.push({ path, options }); return [Buffer.from("photo-data")]; },
   }) }) };
   class HttpsError extends Error { constructor(code, message) { super(message); this.code = code; } }
-  const load = createRidePhotoLoader({ storage, HttpsError, auth,
+  const load = createRidePhotoLoader({ storage, HttpsError, auth, resizePhoto: async bytes => bytes,
     db: { collection: (name) => ({ doc: (id) => ({ get: async () => ({ exists: docs.has(`${name}/${id}`), data: () => docs.get(`${name}/${id}`) }) }) }) },
   });
-  return { docs, downloaded, load: (uid, kind) => load({ auth: uid ? { uid } : null, data: { rideId: "r1" } }, kind) };
+  return { docs, downloaded, load: (uid, kind, inlineOnly = false) => load({ auth: uid ? { uid } : null, data: { rideId: "r1", inlineOnly } }, kind) };
 }
 test("assigned passenger receives approved driver bytes without signing a URL", async () => {
   const h = harness(); const result = await h.load("p1", "driver");
@@ -84,4 +84,26 @@ test("legacy rides missing a phone use Firebase Auth rather than an editable pro
   assert.ok((await h.load("d1", "passenger")).imageBase64);
   h.docs.set("users/p1", { photoStoragePath: "user_photos/+211999999999.jpg", phoneNumber: "+211999999999" });
   assert.equal((await h.load("d1", "passenger")).imageBase64, "");
+});
+
+
+test("inline avatars never wait for IAM signing and cached bytes still require authorization", async () => {
+  const h = harness({ signer: () => { throw new Error("must not sign"); } });
+  assert.ok((await h.load("p1", "driver", true)).imageBase64);
+  assert.ok((await h.load("p1", "driver", true)).imageBase64);
+  assert.equal(h.downloaded.length, 1);
+  await assert.rejects(h.load("stranger", "driver", true), { code: "permission-denied" });
+  h.docs.get("rides/r1").status = "completed";
+  assert.equal((await h.load("p1", "driver", true)).imageBase64, "");
+});
+test("large profile images become bounded JPEG avatars", async () => {
+  const sharp = require('sharp');
+  const { resizeRidePhoto } = require('../ride_photo_logic');
+  const original = await sharp({ create: { width: 1600, height: 1200, channels: 3, background: '#148043' } }).png().toBuffer();
+  const result = await resizeRidePhoto(original);
+  const metadata = await sharp(result).metadata();
+  assert.equal(metadata.format, 'jpeg');
+  assert.equal(metadata.width, 256);
+  assert.equal(metadata.height, 192);
+  assert.ok(result.length < 50000);
 });

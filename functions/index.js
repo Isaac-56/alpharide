@@ -1478,6 +1478,13 @@ exports.acceptRideOffer = onCall(
           status: "accepted",
           respondedAt: now,
         });
+        // Cancel other offers atomically with assignment, not in a second batch.
+        for (const candidateId of competingDriverIds) {
+          if (typeof candidateId === 'string' && candidateId && candidateId !== driverId) {
+            transaction.set(offerReference(candidateId, rideId),
+              { status: 'expired', respondedAt: now }, { merge: true });
+          }
+        }
         transaction.set(activeDriverRef, {
           driverId,
           rideId,
@@ -1486,22 +1493,9 @@ exports.acceptRideOffer = onCall(
         });
       });
 
-      await Promise.all([
-        markDriverPresenceBusy(driverId, rideId).catch((error) => {
-          logger.warn("Accepted ride presence synchronization failed", { rideId, driverId, error });
-        }),
-        markOffers(
-        rideId,
-        competingDriverIds.filter((candidateId) => candidateId !== driverId),
-        "expired",
-      ).catch((cleanupError) => {
-        logger.warn("Could not expire competing ride offers", {
-          rideId,
-          driverId,
-          error: cleanupError,
-        });
-        }),
-      ]);
+      await markDriverPresenceBusy(driverId, rideId).catch((error) => {
+        logger.warn("Accepted ride presence synchronization failed", { rideId, driverId, error });
+      });
 
       return { rideId, status: "accepted", driverId };
     } catch (error) {
@@ -1509,6 +1503,7 @@ exports.acceptRideOffer = onCall(
     }
   },
 );
+
 
 exports.rejectRideOffer = onCall(
   { region: REGION, timeoutSeconds: 15, memory: "256MiB" },

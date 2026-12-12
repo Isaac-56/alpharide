@@ -155,9 +155,9 @@ class _DriverSearchScreenState extends State<DriverSearchScreen>
     }
 
     setState(() {
+      if (_photoDriverId != driverId) _driverPhotoUrl = null;
       _photoDriverId = driverId;
-      _driverPhotoUrl = null;
-      _isDriverPhotoLoading = true;
+      _isDriverPhotoLoading = _driverPhotoUrl == null;
     });
 
     String? photoUrl;
@@ -173,7 +173,7 @@ class _DriverSearchScreenState extends State<DriverSearchScreen>
       return;
     }
     setState(() {
-      _driverPhotoUrl = photoUrl;
+      if (photoUrl?.isNotEmpty == true) _driverPhotoUrl = photoUrl;
       _isDriverPhotoLoading = false;
     });
     if ((photoUrl == null || photoUrl.isEmpty) && _photoAttempts++ < 3) {
