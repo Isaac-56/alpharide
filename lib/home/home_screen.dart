@@ -22,6 +22,7 @@ import 'home_back_scope.dart';
 import 'order_confirmation_screen.dart';
 import 'order_panel.dart';
 import 'services/directions_service.dart';
+import 'services/pickup_location_policy.dart';
 
 bool shouldExpandRideOptionsAfterLocationSelection({
   required bool hasDestination,
@@ -138,8 +139,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _routeRequestId++; // Ignore any response belonging to the old journey.
     setState(() {
       _pickupManuallySelected = false;
+      if (!isRecentPickupPosition(_lastProcessedPosition)) {
+        _currentLocation = null;
+        _markers.clear();
+      }
       _pickupLocation = _currentLocation;
-      pickupAddress = 'My location';
+      pickupAddress = _currentLocation == null ? 'Detecting current location...' : 'My location';
       _currentAddress = 'My location';
       _destinationLocation = null;
       destinationAddress = '';
@@ -250,9 +255,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         try {
           final cached = await Geolocator.getLastKnownPosition()
               .timeout(const Duration(seconds: 1));
-          if (cached != null && cached.accuracy <= 100 &&
-              DateTime.now().difference(cached.timestamp).inSeconds >= 0 &&
-              DateTime.now().difference(cached.timestamp).inSeconds < 120) {
+          if (cached != null && isRecentPickupPosition(cached)) {
             await _updateLocation(cached, centerCamera: true, resolveAddress: false);
           }
         } catch (_) { /* Fresh GPS below remains authoritative. */ }
