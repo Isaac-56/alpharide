@@ -129,7 +129,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _locationPermissionGranted && _activeRideId == null) {
+    if (state == AppLifecycleState.resumed && _locationPermissionGranted && _activeRideId == null && _destinationLocation == null) {
       unawaited(_getCurrentLocation());
     }
   }
@@ -399,7 +399,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (currentLocation == null) return;
 
     _currentAddress = 'My location';
-    if (!_pickupManuallySelected) pickupAddress = _currentAddress;
+    if (!_pickupManuallySelected && _destinationLocation == null) pickupAddress = _currentAddress;
 
     try {
       final List<Placemark> places = await placemarkFromCoordinates(
@@ -442,7 +442,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _currentAddress = addressParts.isEmpty
           ? 'My location'
           : addressParts.take(3).join(', ');
-      if (!_pickupManuallySelected) pickupAddress = _currentAddress;
+      if (!_pickupManuallySelected && _destinationLocation == null) pickupAddress = _currentAddress;
     } catch (error) {
       if (!mounted || _currentLocation != currentLocation) return;
       debugPrint(
@@ -450,7 +450,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
 
       _currentAddress = 'My location';
-      if (!_pickupManuallySelected) pickupAddress = _currentAddress;
+      if (!_pickupManuallySelected && _destinationLocation == null) pickupAddress = _currentAddress;
     }
   }
 
