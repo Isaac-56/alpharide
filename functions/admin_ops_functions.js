@@ -498,6 +498,9 @@ exports.adminListAdminActivity = callable(async (request) => {
     }
     if (action === "wallet_top_up") summary = `+${number(data.amount).toLocaleString("en-US")} SSP · ${text(data.reference) || "No reference"}`;
     if (action === "wallet_status") summary = `${text(data.previousStatus) || "active"} → ${text(data.status)}`;
+    if (action === "account_wallet_cleared") summary = `${number(data.balanceBefore).toLocaleString("en-US")} → 0 ${text(data.currencyCode) || "SSP"} · ${text(data.note)}`;
+    if (action === "account_deleted") summary = `${text(data.role)} account deleted; phone released for registration`;
+    if (action === "test_data_reset") summary = text(data.note) || "Test users and activity reset; staff and settings retained";
     if (action === "commission_rate") summary = `${number(data.previousCommissionBps) / 100}% → ${number(data.commissionBps) / 100}%`;
     if (action === "business_settings") summary = "Category fares, commission and exchange rates updated";
     if (action === "active_ride_cancelled") {
@@ -506,10 +509,10 @@ exports.adminListAdminActivity = callable(async (request) => {
     return {
       activityId: document.id,
       action,
-      driverId: text(data.driverId),
+      driverId: text(data.driverId) || text(data.targetId),
       driverName: names.get(text(data.driverId)) || "",
       summary,
-      administratorEmail: text(data.administratorEmail),
+      administratorEmail: text(data.administratorEmail) || text(data.administratorUid) || text(data.actorId),
       createdAtMillis: millis(data.createdAt),
     };
   });
@@ -804,6 +807,7 @@ exports.adminListPassengers = callable(async (request) => {
   });
   return { passengers, nextCursor: snapshot.docs.length > limit ? page.at(-1).id : null };
 }, "Passenger accounts could not be loaded. Try again.");
+
 
 
 

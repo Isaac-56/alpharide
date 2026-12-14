@@ -50,15 +50,16 @@ test("independent guard checks start together and the handler waits for all", as
   const pendingAuth = new Promise(resolve => { finishAuth = resolve; });
   const security = createRequestSecurity({ HttpsError,
     auth: { getUser: () => { started.push("auth"); return pendingAuth; } },
-    db: { collection: name => ({ doc: () => ({ get: async () => { started.push("account"); return { get: () => false }; } }) }),
+    db: { collection: name => ({ doc: () => ({ get: async () => { started.push(name === "platform_config" ? "maintenance" : "account"); return { get: () => false }; } }) }),
       runTransaction: async work => { started.push("limit"); await work({ get: async () => ({ data: () => ({}) }), set: () => {} }); } },
   });
   let finished = false;
   const guarded = security.guard(request).then(() => { finished = true; });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(started, ["auth", "account", "limit"]);
+  assert.deepEqual(started, ["auth", "account", "limit", "maintenance"]);
   assert.equal(finished, false);
   finishAuth({ phoneNumber: "+211922222222" });
   await guarded;
   assert.equal(finished, true);
 });
+

@@ -16,7 +16,7 @@ function harness(extra = {}) {
   let failCleanup = false;
   let disableHook;
   const snap = (ref) => ({ exists: records.has(ref.path), data: () => records.get(ref.path), ref });
-  const ref = (path) => ({ path, get: async () => snap(ref(path)), delete: async () => records.delete(path), listCollections: async () => {
+  const ref = (path) => ({ path, collection: name => ({ doc: id => ref(`${path}/${name}/${id}`) }), get: async () => snap(ref(path)), delete: async () => records.delete(path), listCollections: async () => {
     const children = new Set([...records.keys()].filter(key => key.startsWith(`${path}/`)).map(key => key.split("/")[2]));
     return [...children].map(child => ref(`${path}/${child}`));
   } });
@@ -142,4 +142,52 @@ test("concurrent deletion calls cannot clean the same phone after the first call
   resume();
   await first;
   assert.equal(h.effects.filter(effect => effect === "auth:delete").length, 1);
+});
+
+
+test("explicit clearance records a signed adjustment and audit, including negative balances", async () => {
+  for (const balance of [20000, -1500]) {
+    const h = harness({ "drivers/u1": { phoneNumber: phone }, "account_roles/u1": { role: "driver" },
+      "driver_wallets/u1": { balance, lifetimeCredits: 25000, lifetimeDebits: 5000 } });
+    const req = { ...request, data: { ...request.data, role: "driver", clearWallet: true,
+      expectedBalance: balance, reason: "Test balance removed before launch" } };
+    await h.remove(req);
+    const ledger = h.records.get("driver_wallets/u1/transactions/account_delete_u1");
+    assert.equal(ledger.balanceBefore, balance);
+    assert.equal(ledger.balanceAfter, 0);
+    assert.equal(ledger.adjustment, -balance);
+    assert.equal(ledger.administratorUid, "admin1");
+    assert.equal(h.records.get("driver_wallets/u1").balance, 0);
+    assert.equal(h.records.get("driver_wallets/u1").lifetimeCredits, 25000);
+    assert.equal(h.records.get("admin_audit_log/account_wallet_clear_u1").action, "account_wallet_cleared");
+    assert.equal(h.records.get("admin_audit_log/account_delete_u1").action, "account_deleted");
+    assert.equal(h.records.has(`identity_registry/${hash}`), false);
+    await h.remove(req);
+    assert.equal(h.records.get("driver_wallets/u1/transactions/account_delete_u1").balanceBefore, balance);
+  }
+});
+
+test("clearance requires explicit consent, current balance and a reason; it cannot bypass active rides", async () => {
+  const base = { ...request.data, role: "driver", clearWallet: true, expectedBalance: 20000, reason: "Reset test wallet" };
+  for (const change of [{ clearWallet: false }, { expectedBalance: 19999 }, { reason: "" }, { reason: "x".repeat(241) }]) {
+    const h = harness({ "drivers/u1": { phoneNumber: phone }, "account_roles/u1": { role: "driver" }, "driver_wallets/u1": { balance: 20000 } });
+    await assert.rejects(h.remove({ ...request, data: { ...base, ...change } }));
+    assert.equal(h.records.get("driver_wallets/u1").balance, 20000);
+    assert.equal(h.records.has("admin_audit_log/account_wallet_clear_u1"), false);
+    assert.deepEqual(h.effects, []);
+  }
+  const h = harness({ "drivers/u1": { phoneNumber: phone }, "account_roles/u1": { role: "driver" },
+    "driver_wallets/u1": { balance: 20000 }, "active_driver_rides/u1": { rideId: "active" }, "rides/active": { status: "in_progress" } });
+  await assert.rejects(h.remove({ ...request, data: base }));
+  assert.equal(h.records.get("driver_wallets/u1").balance, 20000);
+});
+
+test("failed cleanup retries keep exactly one wallet adjustment", async () => {
+  const h = harness({ "drivers/u1": { phoneNumber: phone }, "account_roles/u1": { role: "driver" }, "driver_wallets/u1": { balance: 400 } });
+  const req = { ...request, data: { ...request.data, role: "driver", clearWallet: true, expectedBalance: 400, reason: "Reset test wallet" } };
+  h.fail(true); await assert.rejects(h.remove(req));
+  assert.equal(h.records.get("driver_wallets/u1").balance, 0);
+  h.fail(false); await h.remove(req);
+  assert.equal(h.records.get("account_deletions/u1").walletClearance.balanceBefore, 400);
+  assert.equal([...h.records.keys()].filter(k => k.startsWith("driver_wallets/u1/transactions/")).length, 1);
 });

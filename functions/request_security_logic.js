@@ -1,6 +1,8 @@
 "use strict";
 const { createHash } = require("node:crypto");
+const { createTestResetGate } = require("./test_reset_gate");
 function createRequestSecurity({ db, auth, HttpsError, clock = Date.now }) {
+  const assertAvailable = createTestResetGate({ db, HttpsError, clock });
   async function limit(uid, action = "callable", maximum = 240, windowMs = 60000) {
     const key = createHash("sha256").update(`${action}:${uid}`).digest("hex");
     const ref = db.collection("security_request_limits").doc(key);
@@ -21,6 +23,7 @@ function createRequestSecurity({ db, auth, HttpsError, clock = Date.now }) {
     // Preflight phone-role checks intentionally precede sign-in. Bound these
     // separately without persisting raw IP addresses or phone numbers.
     if (!uid) {
+      await assertAvailable();
       const ip = request.rawRequest?.ip;
       if (typeof ip === "string" && ip) await limit(ip, "anonymous", 120, 600000);
       return;
@@ -34,6 +37,7 @@ function createRequestSecurity({ db, auth, HttpsError, clock = Date.now }) {
       }),
       db.collection("account_roles").doc(uid).get(),
       limit(uid),
+      assertAvailable(),
     ]);
     const validAfter = Date.parse(user.tokensValidAfterTime || "");
     const authenticatedAt = Number(request.auth.token?.auth_time);
@@ -52,4 +56,5 @@ function createRequestSecurity({ db, auth, HttpsError, clock = Date.now }) {
   return { guard, limit };
 }
 module.exports = { createRequestSecurity };
+
 

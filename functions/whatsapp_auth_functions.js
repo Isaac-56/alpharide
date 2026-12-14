@@ -12,6 +12,7 @@ const birdKey = defineSecret("BIRD_API_KEY");
 const db = getFirestore();
 const auth = getAuth();
 const security = createRequestSecurity({ db, auth, HttpsError });
+const assertAvailable = require("./test_reset_gate").createTestResetGate({ db, HttpsError });
 const store = {
   assertRole: createOtpRoleGuard({ db, HttpsError }),
   async mutate(key, change) {
@@ -58,7 +59,7 @@ function callable(handler) {
     region: "africa-south1", secrets: [birdKey], enforceAppCheck: true,
     timeoutSeconds: 60, memory: "256MiB", maxInstances: 10,
   }, async request => {
-    try { return await handler(request); }
+    try { await assertAvailable(); return await handler(request); }
     catch (e) {
       if (e instanceof HttpsError) throw e;
       logger.error("whatsapp_auth_internal_failure", { code: e.code || "unknown" });
@@ -68,3 +69,4 @@ function callable(handler) {
 }
 exports.requestWhatsAppOtp = callable(service.start);
 exports.verifyWhatsAppOtp = callable(service.check);
+
