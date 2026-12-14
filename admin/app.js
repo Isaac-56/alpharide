@@ -112,14 +112,25 @@ function setBusy(button, busy, label = "Working…") {
   button.disabled = busy; button.dataset.originalText ??= button.textContent; button.textContent = busy ? label : button.dataset.originalText;
 }
 
-function confirmAction({ title, message, confirmLabel = "Confirm", confirmPhone = "" }) {
+function confirmAction({ title, message, confirmLabel = "Confirm", confirmPhone = "", walletBalance = null }) {
   if (confirmResolver) confirmResolver(false);
   el.confirmTitle.textContent = title; el.confirmMessage.textContent = message; el.confirmAccept.textContent = confirmLabel; el.dialog.hidden = false;
   const input = $("#confirm-phone");
   $("#confirm-phone-label").hidden = !confirmPhone;
   input.value = "";
-  el.confirmAccept.disabled = Boolean(confirmPhone);
-  input.oninput = () => { el.confirmAccept.disabled = Boolean(confirmPhone) && input.value.replace(/\s+/g, "") !== confirmPhone; };
+  const clearance = $("#confirm-wallet-clear");
+  const reason = $("#confirm-delete-reason");
+  const needsClearance = walletBalance !== null && walletBalance !== 0;
+  $("#confirm-wallet-section").hidden = !needsClearance;
+  $("#confirm-wallet-amount").textContent = needsClearance ? `${money(walletBalance)} SSP` : "";
+  clearance.checked = false;
+  reason.value = "";
+  const validate = () => {
+    el.confirmAccept.disabled = (Boolean(confirmPhone) && input.value.replace(/\s+/g, "") !== confirmPhone) ||
+      (needsClearance && (!clearance.checked || reason.value.trim().length < 5));
+  };
+  input.oninput = validate; clearance.onchange = validate; reason.oninput = validate;
+  validate();
   requestAnimationFrame(() => (confirmPhone ? input : el.confirmAccept).focus());
   return new Promise((resolve) => { confirmResolver = resolve; });
 }
@@ -402,7 +413,7 @@ async function loadLedger(driverId) {
   try {
     const result = await api.transactions({ driverId }); const txs = Array.isArray(result.data?.transactions) ? result.data.transactions : []; el.ledger.replaceChildren();
     if (!txs.length) { const row = cellRow(["No wallet transactions yet."]); row.firstElementChild.colSpan = 5; el.ledger.append(row); return; }
-    txs.forEach((item) => { const credit = item.type === "top_up"; const type = item.type === "ride_fee" ? "Ride fee" : credit ? "Office recharge" : "Access change"; el.ledger.append(cellRow([dateTime(item.createdAtMillis), type, `${credit ? "+" : item.amount ? "−" : ""}${money(item.amount)} ${item.currencyCode || "SSP"}`, `${money(item.balanceAfter)} ${item.currencyCode || "SSP"}`, item.reference || item.rideId || item.note || "—"], { 2: item.amount ? (credit ? "credit" : "debit") : "" })); });
+    txs.forEach((item) => { const credit = item.type === "top_up"; const type = item.type === "account_deletion_adjustment" ? "Balance cleared for deletion" : item.type === "ride_fee" ? "Ride fee" : credit ? "Office recharge" : "Access change"; el.ledger.append(cellRow([dateTime(item.createdAtMillis), type, `${credit || item.adjustment > 0 ? "+" : item.amount ? "−" : ""}${money(item.amount)} ${item.currencyCode || "SSP"}`, `${money(item.balanceAfter)} ${item.currencyCode || "SSP"}`, item.reference || item.rideId || item.note || "—"], { 2: item.amount ? (credit ? "credit" : "debit") : "" })); });
   } catch (error) { el.ledger.replaceChildren(); const row = cellRow([readableError(error)]); row.firstElementChild.colSpan = 5; el.ledger.append(row); }
 }
 
@@ -673,7 +684,7 @@ async function loadRides({ silent = false } = {}) {
   finally { ridesRefreshing = false; if (!silent) setBusy(el.refreshRides, false); }
 }
 
-function activityLabel(action) { return ({ driver_review_status: "Driver review", driver_vehicle_class: "Vehicle classes", wallet_top_up: "Wallet recharge", wallet_status: "Wallet access", commission_rate: "Commission rate", business_settings: "Finance controls", active_ride_cancelled: "Active ride cancelled" })[action] || action.replaceAll("_", " "); }
+function activityLabel(action) { return ({ driver_review_status: "Driver review", driver_vehicle_class: "Vehicle classes", wallet_top_up: "Wallet recharge", wallet_status: "Wallet access", account_wallet_cleared: "Balance cleared for deletion", account_deleted: "Account deleted", test_data_reset: "Test data reset", commission_rate: "Commission rate", business_settings: "Finance controls", active_ride_cancelled: "Active ride cancelled" })[action] || action.replaceAll("_", " "); }
 async function loadActivity() {
   setBusy(el.refreshActivity, true, "Refreshing…"); el.activityBody.replaceChildren();
   try {
@@ -896,19 +907,21 @@ passengerUi.more.addEventListener("click", () => loadPassengers(true));
 passengerUi.search.addEventListener("input", renderPassengers);
 
 
-async function deleteRegisteredAccount({ uid, role, phoneNumber, name, button }) {
+async function deleteRegisteredAccount({ uid, role, phoneNumber, name, button, walletBalance = null }) {
   if (!phoneNumber) return showToast("Refresh the account to load its complete phone number.", "error");
   const approved = await confirmAction({ title: `Delete ${role} account?`,
-    message: `Permanently delete ${name || role} (${phoneNumber})? This removes Firebase sign-in, profile, documents and registration links so the number can sign up freshly. Ride and financial history is retained. Active rides and unsettled driver wallets must be resolved first. Type ${phoneNumber} to confirm.`,
-    confirmLabel: "Delete permanently", confirmPhone: phoneNumber });
+    message: `Permanently delete ${name || role} (${phoneNumber})? This removes Firebase sign-in, profile, documents and registration links so the number can sign up freshly. Ride and financial history is retained. Active rides must be resolved first. Clearing a wallet records an accounting adjustment; it does not send a refund or collect a debt. Type ${phoneNumber} to confirm.`,
+    confirmLabel: walletBalance ? "Clear balance and delete" : "Delete permanently", confirmPhone: phoneNumber, walletBalance });
   if (!approved) return;
   setBusy(button, true, "Deleting…");
   try {
-    await api.deleteAccount({ uid, role, confirmPhone: phoneNumber });
+    await api.deleteAccount({ uid, role, confirmPhone: phoneNumber,
+      clearWallet: walletBalance !== null && walletBalance !== 0 && $("#confirm-wallet-clear").checked,
+      expectedBalance: walletBalance, reason: $("#confirm-delete-reason").value.trim() });
     if (role === "passenger") closePassengerDetail(false);
     driverReviews.delete(uid);
     showToast("Account deleted. The phone number can register again.");
-    await Promise.all([loadPassengers(), loadDrivers({ preserveSelection: false }), loadOverview()]);
+    await Promise.all([loadPassengers(), loadDrivers({ preserveSelection: false }), loadOverview(), loadActivity()]);
   } catch (error) { showToast(readableError(error), "error"); }
   finally { setBusy(button, false); }
 }
@@ -916,6 +929,7 @@ $("#delete-driver-account").addEventListener("click", () => {
   const driver = selectedDriver();
   if (driver) void deleteRegisteredAccount({ uid: driver.driverId, role: "driver",
     phoneNumber: driver.phoneNumber, name: `${driver.firstName || ""} ${driver.lastName || ""}`.trim(),
-    button: $("#delete-driver-account") });
+    button: $("#delete-driver-account"), walletBalance: Number(driver.wallet?.balance ?? 0) });
 });
+
 

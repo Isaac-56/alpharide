@@ -9,6 +9,7 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../../models/driver_location_model.dart';
 import 'driver_location_service.dart';
+import 'nearby_marker_layout.dart';
 
 class LiveDriverMarkerPolicy {
   const LiveDriverMarkerPolicy._();
@@ -55,7 +56,7 @@ class LiveDriverMarkerPolicy {
   }
 }
 
-class LiveDriverMarkerController extends ChangeNotifier {
+class LiveDriverMarkerController extends ChangeNotifier with WidgetsBindingObserver {
   // Driver presence already arrives every couple of seconds. A short visual
   // interpolation keeps the marker smooth without making a newly-online
   // vehicle appear to lag behind its actual location.
@@ -76,6 +77,16 @@ class LiveDriverMarkerController extends ChangeNotifier {
   String? _driverIdFilter;
   bool _started = false;
   bool _disposed = false;
+  bool _viewActive = true;
+  bool _foreground = true;
+
+  void setViewActive(bool active) { _viewActive = active; }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+  }
+
 
   LiveDriverMarkerController({
     required LatLng center,
@@ -88,13 +99,18 @@ class LiveDriverMarkerController extends ChangeNotifier {
     final BitmapDescriptor? standardIcon = _markerIcons['standard'];
     if (standardIcon == null) return const <Marker>{};
 
+    final positions = _driverIdFilter == null
+        ? separateNearbyMarkers({for (final d in _visualDrivers.values) d.driverId: d.position})
+        : const <String, LatLng>{};
     return _visualDrivers.values.map((_VisualDriver driver) {
       final BitmapDescriptor icon =
           _markerIcons[driver.vehicleType] ?? standardIcon;
 
       return Marker(
         markerId: MarkerId('live-driver-${driver.driverId}'),
-        position: driver.position,
+        clusterManagerId: _driverIdFilter == null
+            ? const ClusterManagerId('nearby-drivers') : null,
+        position: positions[driver.driverId] ?? driver.position,
         icon: icon,
         anchor: const Offset(0.5, 0.5),
         flat: true,
@@ -120,13 +136,14 @@ class LiveDriverMarkerController extends ChangeNotifier {
   Future<void> start() async {
     if (_started || _disposed) return;
     _started = true;
+    WidgetsBinding.instance.addObserver(this);
 
     _subscription = _locationService
         .watchOnlineDrivers(
           latitude: () => _center.latitude,
           longitude: () => _center.longitude,
           assignedDriverId: () => _driverIdFilter,
-          isActive: () => !_disposed,
+          isActive: () => !_disposed && _viewActive && _foreground,
         )
         .listen(
           (List<DriverLocationModel> drivers) {
@@ -203,6 +220,7 @@ class LiveDriverMarkerController extends ChangeNotifier {
 
       return BitmapDescriptor.bytes(
         bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
+        width: 32,
       );
     } finally {
       frame.image.dispose();
@@ -417,6 +435,7 @@ class LiveDriverMarkerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    WidgetsBinding.instance.removeObserver(this);
     _movementTimer?.cancel();
     _subscription?.cancel();
     super.dispose();
@@ -452,3 +471,4 @@ class _VisualDriver {
     required this.removeWhenInvisible,
   });
 }
+

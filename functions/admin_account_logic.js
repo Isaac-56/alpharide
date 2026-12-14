@@ -3,7 +3,7 @@
 const { randomUUID } = require("node:crypto");
 const { hashPhoneNumber, normalizePhoneNumber } = require("./account_role_logic");
 const TERMINAL = new Set(["completed", "cancelled", "expired", "no_driver_found"]);
-const PRIVATE_COLLECTIONS = ["passenger_places_limits", "driver_photo_checks", "driver_ride_offers", "user_sessions",
+const PRIVATE_COLLECTIONS = ["passenger_route_quotes", "passenger_places_limits", "driver_photo_checks", "driver_ride_offers", "user_sessions",
   "driver_sessions", "driver_push_tokens", "passenger_push_tokens", "active_driver_rides", "active_passenger_rides"];
 
 function createAdminAccountDeleter({ db, auth, storage, realtimeDb, HttpsError, now = () => new Date() }) {
@@ -75,13 +75,36 @@ function createAdminAccountDeleter({ db, auth, storage, realtimeDb, HttpsError, 
           const ride = await tx.get(db.collection("rides").doc(rideId));
           if (!ride.exists || !TERMINAL.has(ride.data()?.status)) fail("failed-precondition", "Complete or cancel the active ride before deleting this account.");
         }
-        if (wallet.exists && Number(wallet.data()?.balance ?? 0) !== 0) {
-          fail("failed-precondition", "Settle the driver's wallet balance before deleting the account.");
+        const balance = Number(wallet.data()?.balance ?? 0);
+        if (!Number.isSafeInteger(balance)) fail("failed-precondition", "The wallet balance is invalid. Repair its ledger before deleting this account.");
+        if (balance !== 0) {
+          const reason = typeof request.data?.reason === "string" ? request.data.reason.trim() : "";
+          if (role !== "driver" || request.data?.clearWallet !== true) {
+            fail("failed-precondition", "Choose clear balance and delete, or settle the driver's wallet first.");
+          }
+          if (request.data?.expectedBalance !== balance) fail("failed-precondition", "The wallet balance changed. Refresh the account and confirm the new balance.");
+          if (reason.length < 5 || reason.length > 240) fail("invalid-argument", "Enter a balance-clearance reason between 5 and 240 characters.");
+          const settlement = { type: "account_deletion_adjustment", driverId: uid,
+            amount: Math.abs(balance), adjustment: -balance, balanceBefore: balance, balanceAfter: 0,
+            currencyCode: wallet.data()?.currencyCode || "SSP", note: reason,
+            reference: `account_delete_${uid}`, administratorUid: request.auth.uid,
+            administratorEmail: request.auth.token?.email || "", createdAt: now() };
+          tx.set(db.collection("driver_wallets").doc(uid), { balance: 0, status: "suspended",
+            canGoOnline: false, isLowBalance: true, accountDeleting: true,
+            lastTransactionType: settlement.type, lastTransactionAt: now(), updatedAt: now() }, { merge: true });
+          tx.set(db.collection("driver_wallets").doc(uid).collection("transactions").doc(`account_delete_${uid}`), settlement);
+          tx.set(db.collection("admin_audit_log").doc(`account_wallet_clear_${uid}`), {
+            ...settlement, action: "account_wallet_cleared", targetId: uid,
+          });
+          tx.set(jobRef, { walletClearance: settlement }, { merge: true });
         }
         deleteLegacy = role === "passenger" && legacy.exists &&
           (legacy.data()?.uid === uid || (!legacy.data()?.uid && user?.phoneNumber === phone));
         deleteLegacyPhoto = user?.phoneNumber === phone || saved?.verifiedPhone === true;
         tx.set(roleRef, { deletionPending: true }, { merge: true });
+        if (wallet.exists) tx.set(db.collection("driver_wallets").doc(uid), {
+          accountDeleting: true, status: "suspended", canGoOnline: false,
+        }, { merge: true });
         if (profile.exists) tx.set(profileRef, { accountDeleting: true,
           ...(role === "driver" ? { reviewStatus: "deleting" } : {}) }, { merge: true });
         tx.set(jobRef, { role, phoneHash, state: "deleting", actorId: request.auth.uid,
@@ -129,7 +152,8 @@ function createAdminAccountDeleter({ db, auth, storage, realtimeDb, HttpsError, 
         tx.set(jobRef, { state: "completed", leaseId: null, leaseExpiresAtMillis: 0, updatedAt: now() }, { merge: true });
         tx.set(db.collection("admin_audit_log").doc(`account_delete_${uid}`), {
           action: "account_deleted", actorId: request.auth.uid, targetId: uid,
-          role, phoneHash, createdAt: now(),
+          role, phoneHash, administratorUid: request.auth.uid,
+          administratorEmail: request.auth.token?.email || "", createdAt: now(),
         });
       });
       return { deleted: true, uid, role };
@@ -148,4 +172,5 @@ function createAdminAccountDeleter({ db, auth, storage, realtimeDb, HttpsError, 
   };
 }
 module.exports = { createAdminAccountDeleter };
+
 

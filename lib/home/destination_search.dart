@@ -71,6 +71,7 @@ class _DestinationSearchState extends State<DestinationSearch> {
 
     final String query = value.trim();
     final int requestId = ++_searchRequestId;
+    final cached = _placesService.cachedSearch(query, widget.latitude, widget.longitude);
 
     setState(() {
       _errorMessage = null;
@@ -78,15 +79,21 @@ class _DestinationSearchState extends State<DestinationSearch> {
       if (query.isEmpty) {
         _predictions.clear();
         _isSearching = false;
+      } else if (cached != null) {
+        _predictions..clear()..addAll(cached);
+        _isSearching = false;
       } else {
+        // Never show unrelated results from the previous query while waiting.
+        _predictions.removeWhere((place) =>
+          !('${place.mainText} ${place.secondaryText}'.toLowerCase().contains(query.toLowerCase())));
         _isSearching = true;
       }
     });
 
-    if (query.isEmpty) return;
+    if (query.isEmpty || cached != null) return;
 
     _searchDebounce = Timer(
-      const Duration(milliseconds: 350),
+      const Duration(milliseconds: 120),
       () => _search(query, requestId),
     );
   }
@@ -144,7 +151,7 @@ class _DestinationSearchState extends State<DestinationSearch> {
       }
 
       setState(() {
-        _predictions.clear();
+        // Keep matching suggestions usable if the new network request fails.
         _isSearching = false;
         _errorMessage = PlacesService.errorMessage(error);
       });
@@ -701,6 +708,13 @@ class _DestinationSearchState extends State<DestinationSearch> {
                   },
                 ),
               ),
+            if (_predictions.isNotEmpty)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(24, 0, 24, 16),
+                  child: Text('Google Maps', style: TextStyle(fontSize: 14)),
+                ),
+              ),
             if (!_isSearching &&
                 hasQuery &&
                 _predictions.isEmpty &&
@@ -839,3 +853,5 @@ class _SearchResultTile extends StatelessWidget {
     );
   }
 }
+
+
