@@ -89,6 +89,7 @@ async function main() {
     for (const col of roots) {
       if (KEEP_COLLECTIONS.has(col.id)) continue;
       if (!USER_COLLECTIONS.has(col.id) && !ACTIVITY_COLLECTIONS.has(col.id) && col.id !== 'admin_audit_log') { plan.unknownCollections.push(col.id); continue; }
+      console.log(`Inspecting ${col.id}...`);
       for (const ref of await col.listDocuments()) {
         const snap = await ref.get();
         // Keep only ownership identifiers in the review inventory; no OTPs or private document content.
@@ -139,54 +140,73 @@ async function main() {
   if (previousReset.get('state') === 'completed') { console.log('This reset already completed. Newly registered accounts were not touched.'); await app.delete(); return; }
   // This gate is checked by the reset-aware callable/OTP code deployed by the wrapper.
   const gate = db.collection('platform_config').doc('test_reset');
+  const leaseId = crypto.randomUUID();
   await db.runTransaction(async tx => {
     const old = await tx.get(gate);
     if (old.get('active') && old.get('resetId') !== resetId) throw new Error('Another reset is in progress. Resume its original inventory.');
-    tx.set(gate, { active: true, resetId, startedAt: new Date() });
+    if (Number(old.get('leaseExpiresAtMillis') || 0) > Date.now()) throw new Error('This reset is already running. Wait for it to finish; after a terminated process wait three minutes before retrying.');
+    tx.set(gate, { active: true, resetId, leaseId, leaseExpiresAtMillis: Date.now() + 180000, startedAt: new Date() });
     tx.set(audit, { action: 'test_data_reset', state: 'running', createdAt: new Date(), note: 'Owner-authorized pre-launch reset',
       administratorEmail: 'Google Cloud project operator', inventoryHash: envelope.sha256, counts: plan.counts,
       loginAccounts: plan.accounts.length, storageFiles: plan.files.length }, { merge: true });
   });
-  try { await executeReset({ plan, db, auth, bucket, realtime, audit, gate, resetId }); }
+  try { await executeReset({ plan, db, auth, bucket, realtime, audit, gate, resetId, leaseId }); }
   finally { await app.delete(); }
 }
-async function executeReset({ plan, db, auth, bucket, realtime, audit, gate, resetId,
+async function executeReset({ plan, db, auth, bucket, realtime, audit, gate, resetId, leaseId,
   wait = () => new Promise(resolve => setTimeout(resolve, 6000)), log = console.log }) {
+  let lastHeartbeat = 0;
+  async function heartbeat() {
+    if (!leaseId || Date.now() - lastHeartbeat < 30000) return;
+    await db.runTransaction(async tx => {
+      const current = await tx.get(gate);
+      if (current.get('leaseId') !== leaseId) throw new Error('Reset lease changed. Stop this process.');
+      tx.set(gate, { leaseExpiresAtMillis: Date.now() + 180000 }, { merge: true });
+    });
+    lastHeartbeat = Date.now();
+  }
   try {
     // Let the five-second maintenance cache expire before modifying any test records.
     await wait();
     for (const uid of plan.targetUids) {
+      await heartbeat();
       try { if (isStaff(await auth.getUser(uid))) throw new Error("A selected user became staff; reset stopped."); }
       catch (error) { if (error.code !== "auth/user-not-found") throw error; }
     }
+    log('Disabling test logins and fencing old sessions...');
     // Disable/revoke first; tombstones block old ID tokens and remain after reset.
     for (const uid of plan.targetUids) {
+      await heartbeat();
       await db.collection('account_roles').doc(uid).set({ deleted: true, deletionPending: true, deletedAt: new Date(), resetId });
       await realtime.ref(`account_deletions/${uid}`).set(true);
     }
     for (const account of plan.accounts) {
+      await heartbeat();
       try { const current = await auth.getUser(account.uid); if (isStaff(current)) throw new Error('A selected user became staff; reset stopped.');
         await auth.updateUser(account.uid, { disabled: true }); await auth.revokeRefreshTokens(account.uid);
       } catch (error) { if (error.code !== 'auth/user-not-found') throw error; }
     }
     // End test rides before removing them; repeated task deliveries then see terminal/missing rides.
     for (const doc of plan.documents.filter(d => /^rides\/[^/]+$/.test(d.path))) {
+      await heartbeat();
       await db.runTransaction(async tx => { const ref = db.doc(doc.path), snap = await tx.get(ref);
         if (snap.exists && !terminal.has(snap.get('status'))) tx.update(ref, { status: 'cancelled', cancellationReason: 'Admin test reset', cancelledAt: new Date() }); });
     }
     for (const uid of plan.targetUids) {
+      await heartbeat();
       await realtime.ref(`driver_locations/${uid}`).remove();
       await realtime.ref(`driver_location_access/${uid}`).remove();
     }
-    for (const object of plan.files) await bucket.file(object.name).delete({ ignoreNotFound: true, ifGenerationMatch: object.generation });
+    log('Removing selected uploads and test records...');
+    for (const object of plan.files) { await heartbeat(); await bucket.file(object.name).delete({ ignoreNotFound: true, ifGenerationMatch: object.generation }); }
     // Delete only previewed paths; never use recursiveDelete on a whole database.
-    for (const doc of [...plan.documents].sort((a, b) => b.path.split('/').length - a.path.split('/').length)) await db.doc(doc.path).delete();
-    for (const account of plan.accounts) { try { await auth.deleteUser(account.uid); } catch (error) { if (error.code !== 'auth/user-not-found') throw error; } }
+    for (const doc of [...plan.documents].sort((a, b) => b.path.split('/').length - a.path.split('/').length)) { await heartbeat(); await db.doc(doc.path).delete(); }
+    for (const account of plan.accounts) { await heartbeat(); try { await auth.deleteUser(account.uid); } catch (error) { if (error.code !== 'auth/user-not-found') throw error; } }
     // Verify planned records are gone. Keep maintenance active on any failure for safe retry.
-    for (const doc of plan.documents) if ((await db.doc(doc.path).get()).exists) throw new Error('A test record was recreated during reset. Keep apps closed and rerun the same apply command.');
+    for (const doc of plan.documents) { await heartbeat(); if ((await db.doc(doc.path).get()).exists) throw new Error('A test record was recreated during reset. Keep apps closed and rerun the same apply command.'); }
     await db.runTransaction(async tx => {
       const current = await tx.get(gate);
-      if (current.get('resetId') !== resetId) throw new Error('Reset ownership changed.');
+      if (current.get('resetId') !== resetId || (leaseId && current.get('leaseId') !== leaseId)) throw new Error('Reset ownership changed.');
       tx.set(audit, { state: 'completed', completedAt: new Date() }, { merge: true });
       tx.set(gate, { active: false, resetId, completedAt: new Date() });
     });
@@ -194,6 +214,10 @@ async function executeReset({ plan, db, auth, bucket, realtime, audit, gate, res
     if (plan.unknownCollections.length) log('Unclassified collections retained for review: ' + plan.unknownCollections.join(', '));
   } catch (error) {
     await audit.set({ state: 'interrupted', updatedAt: new Date() }, { merge: true }).catch(() => {});
+    if (leaseId) await db.runTransaction(async tx => {
+      const current = await tx.get(gate);
+      if (current.get('leaseId') === leaseId) tx.set(gate, { leaseExpiresAtMillis: 0 }, { merge: true });
+    }).catch(() => {});
     throw new Error(`Reset interrupted; maintenance stays enabled. Resume with the SAME inventory. ${error.message}`);
   }
 }
