@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/whatsapp_auth_service.dart';
+import '../legal/legal_document_screen.dart';
 import '../services/phone_verification_error.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -54,72 +55,6 @@ class _LoginScreenState extends State<LoginScreen> {
         setState(() {
           _selectedCountry = country;
         });
-      },
-    );
-  }
-
-  void _showTerms() {
-    showDialog<void>(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          backgroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          titlePadding: const EdgeInsets.fromLTRB(
-            24,
-            28,
-            24,
-            0,
-          ),
-          contentPadding: const EdgeInsets.fromLTRB(
-            24,
-            14,
-            24,
-            8,
-          ),
-          actionsPadding: const EdgeInsets.only(
-            bottom: 16,
-          ),
-          title: const Text(
-            'Terms & Conditions',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: textColor,
-              fontSize: 22,
-              height: 1.2,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.4,
-            ),
-          ),
-          content: const Text(
-            'By continuing, you agree to AlphaRide’s Terms & Conditions and Privacy Policy.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: secondaryTextColor,
-              fontSize: 15,
-              height: 1.5,
-              fontWeight: FontWeight.w400,
-            ),
-          ),
-          actionsAlignment: MainAxisAlignment.center,
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-              },
-              child: const Text(
-                'Close',
-                style: TextStyle(
-                  color: textColor,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ],
-        );
       },
     );
   }
@@ -505,44 +440,13 @@ class _LoginScreenState extends State<LoginScreen> {
                                 },
                               ),
                               const SizedBox(width: 2),
-                              Expanded(
-                                child: GestureDetector(
-                                  onTap: _showTerms,
-                                  child: const Text.rich(
-                                    TextSpan(
-                                      style: TextStyle(
-                                        color: secondaryTextColor,
-                                        fontSize: 13,
-                                        height: 1.45,
-                                        fontWeight: FontWeight.w400,
-                                      ),
-                                      children: [
-                                        TextSpan(
-                                          text: 'I agree to AlphaRide’s ',
-                                        ),
-                                        TextSpan(
-                                          text: 'Terms & Conditions',
-                                          style: TextStyle(
-                                            color: textColor,
-                                            fontWeight: FontWeight.w600,
-                                            decoration:
-                                                TextDecoration.underline,
-                                          ),
-                                        ),
-                                        TextSpan(text: ' and '),
-                                        TextSpan(
-                                          text: 'Privacy Policy',
-                                          style: TextStyle(
-                                            color: textColor,
-                                            fontWeight: FontWeight.w600,
-                                            decoration:
-                                                TextDecoration.underline,
-                                          ),
-                                        ),
-                                        TextSpan(text: '.'),
-                                      ],
-                                    ),
-                                  ),
+                              const Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('I agree to the Terms & Conditions and acknowledge the Privacy Policy.', style: TextStyle(color: secondaryTextColor, fontSize: 13, height: 1.5)),
+                                    LegalDocumentLinks(),
+                                  ],
                                 ),
                               ),
                             ],
@@ -602,5 +506,6 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 }
+
 
 
