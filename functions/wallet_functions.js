@@ -672,6 +672,17 @@ exports.adminSetDriverReviewStatus = callable(async (request) => {
       reviewedBy: administrator.uid,
       updatedAt: now,
     });
+    // The photo passed the same transaction's readiness checks. Keep its
+    // final decision consistent with the account approved by the reviewer.
+    if (reviewStatus === "approved") {
+      transaction.update(photoCheckRef, {
+        status: "approved",
+        reviewerMessage: note,
+        reviewedAt: now,
+        reviewedBy: administrator.uid,
+        updatedAt: now,
+      });
+    }
     transaction.create(auditRef, {
       action: "driver_review_status",
       driverId,

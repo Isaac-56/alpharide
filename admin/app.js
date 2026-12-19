@@ -22,7 +22,7 @@ const api = {
   drivers: call("adminListDrivers"),
   passengers: call("adminListPassengers"),
   passengerDetails: call("adminGetPassengerDetails"),
-  passengerPhoto: call("adminGetPassengerPhoto"),
+  passengerPhoto: httpsCallable(functions, "adminGetPassengerPhoto", { timeout: 25000 }),
   deleteAccount: httpsCallable(functions, "adminDeleteAccount", { timeout: 120000 }),
   driverReview: call("adminGetDriverReview"),
   driverDocument: httpsCallable(functions, "adminGetDriverDocument", { timeout: 25000 }),
@@ -307,6 +307,8 @@ async function renderDocumentPreview({ path, kind, driverId, link, image, status
 function updateReviewButtonState() {
   const review = selectedDriverId ? driverReviews.get(selectedDriverId) : null;
   el.saveReview.disabled = !selectedDriverId;
+  $("#approve-driver").disabled = !review;
+  $("#reject-driver").disabled = !review;
   const missing = review?.missingRequirements || [];
   el.saveReview.title = el.reviewStatus.value === "approved" && missing.length
     ? `Approval needs: ${missing.join(", ")}`
@@ -731,7 +733,21 @@ el.rechargeForm.addEventListener("submit", async (event) => {
 el.saveVehicleClass.addEventListener("click", async () => { const driver = selectedDriver(); if (!driver?.requiresVehicleClass) return; const vehicleClasses = $$("#vehicle-classes input:checked").map((input) => input.value); if (!vehicleClasses.length) return showToast("Select at least one Alpha ride class.", "error"); const labels = vehicleClasses.map(vehicleClassLabel).join(", "); const approved = await confirmAction({ title: "Change ride classes?", message: `Assign ${el.name.textContent} to ${labels} after physical inspection?`, confirmLabel: "Save classes" }); if (!approved) return; setBusy(el.saveVehicleClass, true); try { await api.vehicleClass({ driverId: driver.driverId, vehicleClasses }); showToast("Driver ride classes updated."); await Promise.all([loadDrivers(), loadOverview()]); } catch (error) { showToast(readableError(error), "error"); } finally { setBusy(el.saveVehicleClass, false); } });
 
 el.commissionForm.addEventListener("submit", async (event) => { event.preventDefault(); const categories = {}; $$(".finance-category").forEach((card) => { const values = {}; card.querySelectorAll("input").forEach((input) => { values[input.dataset.field] = Number(input.value); }); categories[card.dataset.category] = values; }); const approved = await confirmAction({ title: "Update finance controls?", message: "New quotes and rides will use these category fares and commission percentages. Existing rides will not change.", confirmLabel: "Save controls" }); if (!approved) return; const button = el.commissionForm.querySelector("button[type=submit]"); setBusy(button, true, "Saving…"); try { await api.setBusinessSettings({ categories, exchangeRates: { usdToSsp: Number(el.exchangeUsd.value || 0), etbToSsp: Number(el.exchangeEtb.value || 0) } }); showToast("Finance controls updated for new rides."); await Promise.all([loadCommission(), loadActivity(), loadOverview()]); } catch (error) { showToast(readableError(error), "error"); } finally { setBusy(button, false); } });
-el.saveReview.addEventListener("click", async () => { const driver = selectedDriver(); if (!driver) return; const status = el.reviewStatus.value; const review = driverReviews.get(driver.driverId); if (!review) return showToast("The driver review is still loading. Try again in a moment.", "error"); if (status === "approved" && review.readyForApproval !== true) { const missing = review.missingRequirements || []; return showToast(missing.length ? `Approval needs: ${missing.join("; ")}.` : "Complete every identity and document check before approval.", "error"); } const note = el.reviewNote.value.trim(); const approved = await confirmAction({ title: `${rideStatusLabel(status)} this driver?`, message: status === "approved" ? `Approve ${el.name.textContent} after checking the identity photo, personal details, vehicle and both licence images?` : `Change ${el.name.textContent}'s review status to ${status}${note ? ` with note: ${note}` : "."}`, confirmLabel: "Save status" }); if (!approved) return; setBusy(el.saveReview, true); try { await api.reviewStatus({ driverId: driver.driverId, reviewStatus: status, note }); driverReviews.delete(driver.driverId); showToast("Driver review status updated."); await Promise.all([loadDrivers(), loadOverview(), loadDriverReview(driver.driverId)]); } catch (error) { showToast(readableError(error), "error"); } finally { setBusy(el.saveReview, false); updateReviewButtonState(); } });
+$("#approve-driver").addEventListener("click", () => {
+  el.reviewStatus.value = "approved";
+  el.saveReview.click();
+});
+$("#reject-driver").addEventListener("click", () => {
+  el.reviewStatus.value = "rejected";
+  $("#driver-account-controls").scrollIntoView({ behavior: "smooth", block: "start" });
+  el.reviewNote.focus({ preventScroll: true });
+  showToast("Add a review note, then save the rejected status.");
+});
+$("#retry-driver-documents").addEventListener("click", () => {
+  if (selectedDriverId) renderDriverReview(driverReviews.get(selectedDriverId));
+});
+
+el.saveReview.addEventListener("click", async () => { const driver = selectedDriver(); if (!driver) return; const status = el.reviewStatus.value; const review = driverReviews.get(driver.driverId); if (!review) return showToast("The driver review is still loading. Try again in a moment.", "error"); if (status === "approved" && review.readyForApproval !== true) { const missing = review.missingRequirements || []; return showToast(missing.length ? `Approval needs: ${missing.join("; ")}.` : "Complete every identity and document check before approval.", "error"); } const note = el.reviewNote.value.trim(); const approved = await confirmAction({ title: `${rideStatusLabel(status)} this driver?`, message: status === "approved" ? `Approve ${el.name.textContent} after checking the identity photo, personal details, vehicle and both licence images?` : `Change ${el.name.textContent}'s review status to ${status}${note ? ` with note: ${note}` : "."}`, confirmLabel: "Save status" }); if (!approved) return; setBusy(el.saveReview, true); $("#approve-driver").disabled = true; $("#reject-driver").disabled = true; try { await api.reviewStatus({ driverId: driver.driverId, reviewStatus: status, note }); driverReviews.delete(driver.driverId); showToast("Driver review status updated."); await Promise.all([loadDrivers(), loadOverview(), loadDriverReview(driver.driverId)]); } catch (error) { showToast(readableError(error), "error"); } finally { setBusy(el.saveReview, false); updateReviewButtonState(); } });
 el.saveWalletStatus.addEventListener("click", async () => { const driver = selectedDriver(); if (!driver) return; const status = el.walletStatusSelect.value; const approved = await confirmAction({ title: status === "suspended" ? "Suspend wallet access?" : "Restore wallet access?", message: status === "suspended" ? `${el.name.textContent} will be unable to go online or accept rides.` : `${el.name.textContent} may work again if the wallet has enough credit.`, confirmLabel: status === "suspended" ? "Suspend access" : "Restore access" }); if (!approved) return; setBusy(el.saveWalletStatus, true); try { await api.walletStatus({ driverId: driver.driverId, status, note: "Updated from Alpha Admin" }); showToast("Wallet access updated."); await Promise.all([loadDrivers(), loadLedger(driver.driverId), loadOverview()]); } catch (error) { showToast(readableError(error), "error"); } finally { setBusy(el.saveWalletStatus, false); } });
 
 setInterval(() => {
