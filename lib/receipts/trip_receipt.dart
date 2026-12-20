@@ -1,4 +1,3 @@
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -46,7 +45,7 @@ class TripReceipt {
     String two(int v) => v.toString().padLeft(2, '0');
     return [
       (number.isEmpty ? 'Trip reference' : 'Receipt number', number.isEmpty ? rideId : number),
-      if (date != null) ('Completed (Juba, UTC+02)', '${date.year}-${two(date.month)}-${two(date.day)}  ${two(date.hour)}:${two(date.minute)}'),
+      if (date != null) ('Completed (Juba, UTC+02)', '${date.year}-${two(date.month)}-${two(date.day)} ${two(date.hour)}:${two(date.minute)}'),
       ('Pickup', pickup), ('Destination', destination),
       ('Payment method', payment == 'cash' ? 'Cash' : payment),
       if (waiting != null && waiting! > 0) ...[
@@ -81,7 +80,7 @@ class _TripReceiptPageState extends State<TripReceiptPage> {
     return snap.data() == null ? null : TripReceipt.fromRide(widget.rideId, snap.data()!);
   }
   Future<void> _share(TripReceipt receipt, BuildContext buttonContext) async {
-    if (_sharing) return;
+    if (_sharing) { return; }
     final box = buttonContext.findRenderObject() as RenderBox?;
     final origin = box == null ? null : box.localToGlobal(Offset.zero) & box.size;
     setState(() => _sharing = true);
