@@ -1,3 +1,4 @@
+import '../receipts/trip_receipt.dart';
 import '../core/widgets/visible_clock.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -1444,7 +1445,13 @@ class RideCompletionReceipt extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 12),
+              TextButton.icon(
+                onPressed: () => openTripReceipt(sheetContext, state.rideId),
+                icon: const Icon(Icons.receipt_long),
+                label: const Text('View receipt / Share PDF'),
+              ),
+              const SizedBox(height: 8),
               SizedBox(
                 height: 56,
                 child: ElevatedButton(
