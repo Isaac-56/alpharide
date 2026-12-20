@@ -147,6 +147,8 @@ class ReceiptPaper extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Image.asset(_logo, height: 88, fit: BoxFit.contain,
           errorBuilder: (_, error, stack) => const Text(_brand, textAlign: TextAlign.center)),
+        const Text(_brand, textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
         const SizedBox(height: 14),
         const Text('TRIP RECEIPT', textAlign: TextAlign.center,
           style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: 2)),
@@ -194,6 +196,7 @@ Future<Uint8List> buildReceiptPdf(TripReceipt receipt) async {
   final logo = await rootBundle.load(_logo);
   final blocks = <pw.Widget>[
     pw.Center(child: pw.Image(pw.MemoryImage(logo.buffer.asUint8List()), height: 80)),
+    pw.Center(child: await _pdfText(_brand, size: 14, bold: true)),
     pw.SizedBox(height: 16),
     pw.Center(child: await _pdfText('TRIP RECEIPT', size: 22, bold: true)),
     pw.SizedBox(height: 8),
