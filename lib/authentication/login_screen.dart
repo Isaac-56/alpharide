@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/whatsapp_auth_service.dart';
-import '../legal/legal_document_screen.dart';
+import '../legal/legal_consent_row.dart';
 import '../services/phone_verification_error.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -404,53 +404,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
                         const Spacer(flex: 3),
 
-                        // Terms and privacy information
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          decoration: BoxDecoration(
-                            color: surfaceColor,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: borderColor,
-                              width: 1,
-                            ),
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Checkbox(
-                                value: _agree,
-                                activeColor: primaryColor,
-                                checkColor: Colors.black,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(5),
-                                ),
-                                side: const BorderSide(
-                                  color: secondaryTextColor,
-                                  width: 1.2,
-                                ),
-                                onChanged: (bool? value) {
-                                  setState(() {
-                                    _agree = value ?? false;
-                                  });
-                                },
-                              ),
-                              const SizedBox(width: 2),
-                              const Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('I agree to the Terms & Conditions and acknowledge the Privacy Policy.', style: TextStyle(color: secondaryTextColor, fontSize: 13, height: 1.5)),
-                                    LegalDocumentLinks(),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
+                        LegalConsentRow(
+                          value: _agree,
+                          onChanged: (value) => setState(() => _agree = value),
                         ),
 
                         const SizedBox(height: 18),
