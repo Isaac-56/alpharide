@@ -45,6 +45,6 @@ void main() {
 
   test('both supplied documents include their final sections', () {
     expect(PassengerLegalContent.terms.any((p) => p.text == '27. Severability and contact'), isTrue);
-    expect(PassengerLegalContent.privacy.any((p) => p.text == '19. Updates and governing principles'), isTrue);
+    expect(PassengerLegalContent.privacy.any((p) => p.text == 'End of passenger Privacy Policy.'), isTrue);
   });
 }
