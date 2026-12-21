@@ -53,5 +53,6 @@ void main() {
     expect(bytes, isNotNull);
     expect(String.fromCharCodes(bytes!.take(5)), '%PDF-');
     expect(bytes.length, greaterThan(1000));
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length, 1);
   });
 }

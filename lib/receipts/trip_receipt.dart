@@ -195,28 +195,28 @@ Future<pw.Widget> _pdfText(String text, {double size = 12, bool bold = false}) a
 Future<Uint8List> buildReceiptPdf(TripReceipt receipt) async {
   final logo = await rootBundle.load(_logo);
   final blocks = <pw.Widget>[
-    pw.Center(child: pw.Image(pw.MemoryImage(logo.buffer.asUint8List()), height: 80)),
-    pw.Center(child: await _pdfText(_brand, size: 14, bold: true)),
+    pw.Center(heightFactor: 1, child: pw.Image(pw.MemoryImage(logo.buffer.asUint8List()), height: 80)),
+    pw.Center(heightFactor: 1, child: await _pdfText(_brand, size: 14, bold: true)),
     pw.SizedBox(height: 16),
-    pw.Center(child: await _pdfText('TRIP RECEIPT', size: 22, bold: true)),
+    pw.Center(heightFactor: 1, child: await _pdfText('TRIP RECEIPT', size: 22, bold: true)),
     pw.SizedBox(height: 8),
-    pw.Center(child: await _pdfText('Thank you for riding with Alpha.')),
+    pw.Center(heightFactor: 1, child: await _pdfText('Thank you for riding with Alpha.')),
     pw.Divider(height: 30, color: PdfColors.lightGreen),
   ];
   for (final row in receipt.details) {
-    blocks.add(pw.Center(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
+    blocks.add(pw.Center(heightFactor: 1, child: pw.Column(mainAxisSize: pw.MainAxisSize.min, crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
       await _pdfText(row.$1.toUpperCase(), size: 10, bold: true),
       pw.SizedBox(height: 4), await _pdfText(row.$2), pw.SizedBox(height: 16),
     ])));
   }
   blocks.add(pw.Container(width: double.infinity, padding: const pw.EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-    color: PdfColor.fromHex('#EDFAE9'), child: pw.Column(
+    color: PdfColor.fromHex('#EDFAE9'), child: pw.Column(mainAxisSize: pw.MainAxisSize.min, 
       crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
         await _pdfText('FINAL FARE', size: 11, bold: true), pw.SizedBox(height: 6),
         await _pdfText(receipt.amount(receipt.total), size: 26, bold: true),
       ])));
   blocks.add(pw.SizedBox(height: 20));
-  blocks.add(pw.Center(child: await _pdfText('Completed trip. Keep this receipt for your records.', size: 10)));
+  blocks.add(pw.Center(heightFactor: 1, child: await _pdfText('Completed trip. Keep this receipt for your records.', size: 10)));
   final document = pw.Document(title: 'Alpha trip receipt', author: _brand);
   document.addPage(pw.MultiPage(pageFormat: PdfPageFormat.a4, margin: const pw.EdgeInsets.all(42),
     build: (_) => blocks));
