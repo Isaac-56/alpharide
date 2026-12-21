@@ -1,3 +1,4 @@
+import { showTripReceipt, downloadTripReceipt } from "./trip-receipt.mjs";
 import { configureAdminAppCheck } from "./app-attestation.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
 import { getAuth, getIdTokenResult, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
@@ -468,11 +469,25 @@ function downloadRechargePdf(receipt) {
   const lines = ["ALPHA RIDE - WALLET RECHARGE RECEIPT", `Receipt: ${receiptNumber}`, `Date: ${dateTime(receipt.createdAtMillis)}`, `Driver: ${receipt.driverName || receipt.driverId || "-"}`, `Phone: ${receipt.phoneNumber || "-"}`, `Plate: ${receipt.plateNumber || "-"}`, `Amount: ${money(receipt.amount)} SSP`, `Balance before: ${money(receipt.balanceBefore)} SSP`, `Balance after: ${money(receipt.balanceAfter)} SSP`, `Administrator: ${receipt.administratorEmail || "Authorized admin"}`, `Note: ${receipt.note || "-"}`];
   downloadPdfDocument(lines, `AlphaRide-Recharge-${safeDocumentToken(receiptNumber, "Receipt")}.pdf`);
 }
-function downloadRideReceiptPdf(receipt) {
-  if (!receipt) return;
-  const receiptNumber = receipt.receiptNumber || `RIDE-${safeDocumentToken(receipt.rideId || receipt.receiptId, "RECEIPT")}`;
-  const lines = ["ALPHA RIDE - TRIP RECEIPT", `Receipt: ${receiptNumber}`, `Completed: ${dateTime(receipt.completedAtMillis)}`, `Ride: ${receipt.rideId || "-"}`, `Service: ${vehicleClassLabel(receipt.rideOptionId)}`, `Driver: ${receipt.driverName || receipt.driverId || "-"}`, `Car: ${receipt.plateNumber || "-"} ${receipt.vehicle || ""}`, `Route: ${receipt.pickupAddress || "Pickup"} to ${receipt.destinationAddress || "Destination"}`, `Fare: ${money(receipt.finalFare)} ${receipt.currencyCode || "SSP"}`, `Waiting: ${money(receipt.waitingCharge)} SSP`, `Alpha fee: ${money(receipt.platformFee)} SSP`, `Driver net: ${money(receipt.driverNetFare)} SSP`, `Payment: ${receipt.paymentMethod || "cash"}`];
-  downloadPdfDocument(lines, `AlphaRide-Trip-${safeDocumentToken(receiptNumber, receipt.rideId || "Receipt")}.pdf`);
+async function downloadRideReceiptPdf(receipt) {
+  try { await downloadTripReceipt(receipt); }
+  catch (error) { showToast(readableError(error), "error"); }
+}
+function appendTripReceiptActions(container, receipt) {
+  const view = document.createElement("button"); view.type = "button";
+  view.className = "text-button"; view.textContent = "View receipt";
+  view.addEventListener("click", () => {
+    try { showTripReceipt(receipt); }
+    catch (error) { showToast(readableError(error), "error"); }
+  });
+  const download = document.createElement("button"); download.type = "button";
+  download.className = "text-button"; download.textContent = "Download PDF";
+  download.addEventListener("click", async () => {
+    setBusy(download, true, "Preparing…");
+    try { await downloadRideReceiptPdf(receipt); }
+    finally { setBusy(download, false); }
+  });
+  container.append(view, download);
 }
 
 function showRechargeReceipt(receipt) {
@@ -496,7 +511,7 @@ function renderReceipts() {
   const query = el.receiptSearch.value.trim().toLowerCase();
   const filtered = receipts.filter((receipt) => !query || [receipt.receiptNumber, receipt.rideId, receipt.driverId, receipt.passengerId, receipt.pickupAddress, receipt.destinationAddress].join(" ").toLowerCase().includes(query));
   el.receiptCount.textContent = `${filtered.length} of ${receipts.length} receipts`; el.receiptsBody.replaceChildren();
-  filtered.forEach((item) => { const row = cellRow([dateTime(item.completedAtMillis), item.receiptNumber || "Pending", vehicleClassLabel(item.rideOptionId), `${item.pickupAddress || "Pickup"} → ${item.destinationAddress || "Destination"}`, `${money(item.finalFare)} ${item.currencyCode || "SSP"}`, `${money(item.platformFee)} SSP`, `${money(item.driverNetFare)} SSP`, ""], { 1: "receipt-number", 5: "credit" }); const button = document.createElement("button"); button.type = "button"; button.className = "text-button"; button.textContent = "Download PDF"; button.addEventListener("click", () => downloadRideReceiptPdf(item)); row.lastElementChild.append(button); el.receiptsBody.append(row); });
+  filtered.forEach((item) => { const row = cellRow([dateTime(item.completedAtMillis), item.receiptNumber || "Pending", vehicleClassLabel(item.rideOptionId), `${item.pickupAddress || "Pickup"} → ${item.destinationAddress || "Destination"}`, `${money(item.finalFare)} ${item.currencyCode || "SSP"}`, `${money(item.platformFee)} SSP`, `${money(item.driverNetFare)} SSP`, ""], { 1: "receipt-number", 5: "credit" }); appendTripReceiptActions(row.lastElementChild, item); el.receiptsBody.append(row); });
   if (!filtered.length) { const row = cellRow(["No receipts match this search."]); row.firstElementChild.colSpan = 8; el.receiptsBody.append(row); }
 }
 
@@ -560,8 +575,7 @@ function renderCommissionDetails() {
       `${money(trip.finalFare)} ${trip.currencyCode}`, `${money(trip.platformFee)} ${trip.currencyCode}`, `${money(trip.driverNetFare)} ${trip.currencyCode}`,
       `${trip.paymentMethod || "cash"}\nWaiting: ${money(trip.waitingCharge)} ${trip.currencyCode}`, "",
     ]);
-    const download = document.createElement("button"); download.type = "button"; download.className = "secondary"; download.textContent = "Download";
-    download.addEventListener("click", () => downloadRideReceiptPdf(trip)); row.lastElementChild.append(download); body.append(row);
+    appendTripReceiptActions(row.lastElementChild, trip); body.append(row);
   });
   if (!matching.length) body.append(cellRow(["No completed trips match these filters.", "", "", "", "", "", "", "", ""]));
   $("#commission-detail-summary").textContent = `${money(commissionTotals.totalCommission)} SSP commission · ${money(commissionTotals.totalRides)} completed trips in selected filters · showing ${matching.length} of ${commissionTrips.length} loaded trips. Category totals above are all-time.`;
@@ -652,6 +666,7 @@ function renderRides() {
       ? `Payable now ${money(liveFare)} SSP · ${rideDistance(ride)} · ${rideWaiting(ride)} · meter updated ${dateTime(ride.lastTrackedAtMillis)}`
       : `Fare ${money(liveFare)} SSP · Alpha fee ${money(ride.platformFee)} SSP · ${ride.paymentMethod || "cash"}`;
     const operations = cell.querySelector(".ride-operations");
+    if (ride.status === "completed") appendTripReceiptActions(operations, ride);
     if (ride.status === "in_progress") {
       const warning = document.createElement("p");
       warning.textContent = "Confirm the fare and cancellation reason with both parties before using the emergency control.";
@@ -761,6 +776,7 @@ setInterval(() => {
 }, 15000);
 
 onAuthStateChanged(auth, async (user) => {
+  document.querySelectorAll(".trip-receipt-dialog").forEach((dialog) => dialog.close());
   closePassengerDetail(false);
   documentRenderId++;
   for (const prefix of ["licence-front", "licence-back", "identity-photo"]) {
