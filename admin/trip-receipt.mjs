@@ -57,13 +57,13 @@ export async function buildTripReceiptPdf(record, {
     ctx.font = 'bold 33px Arial, sans-serif'; ctx.fillText(pages.length ? 'TRIP RECEIPT · CONTINUED' : 'TRIP RECEIPT', 450, 204);
     ctx.font = '22px Arial, sans-serif'; ctx.fillText('Thank you for riding with Alpha.', 450, 244);
     ctx.strokeStyle = '#dce5dc'; ctx.beginPath(); ctx.moveTo(64, 272); ctx.lineTo(836, 272); ctx.stroke();
-    ctx.textAlign = 'left'; y = 310; pages.push(canvas);
+    ctx.textAlign = 'center'; y = 310; pages.push(canvas);
   }
   page();
   function line(text, { bold = false, size = 26, color = '#17251b' } = {}) {
     if (y > 1060) page();
     ctx.font = `${bold ? 'bold ' : ''}${size}px Arial, sans-serif`; ctx.fillStyle = color;
-    ctx.fillText(text, 64, y); y += 30;
+    ctx.fillText(text, 450, y); y += 30;
   }
   function wrapped(text) {
     let current = '';
@@ -82,10 +82,13 @@ export async function buildTripReceiptPdf(record, {
     wrapped(value); y += 10;
   }
   if (y > 930) page();
-  ctx.fillStyle = '#edfae9'; ctx.fillRect(48, y - 14, 804, 122);
-  line('FINAL FARE', { bold: true, size: 22 });
+  const totalTop = y + 4;
+  ctx.fillStyle = '#edfae9'; ctx.fillRect(130, totalTop, 640, 92);
+  y = totalTop + 26;
+  line('FINAL FARE', { bold: true, size: 19 });
+  y = totalTop + 64;
   line(model.total, { bold: true, size: 39 });
-  y += 70;
+  y = totalTop + 132;
   line('Completed trip. Keep this receipt for your records.', { size: 20, color: '#56645a' });
   const pdf = new Pdf({ unit: 'mm', format: 'a4', compress: true });
   pages.forEach((sheet, index) => {

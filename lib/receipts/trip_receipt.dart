@@ -155,16 +155,17 @@ class ReceiptPaper extends StatelessWidget {
         const Text('Thank you for riding with Alpha.', textAlign: TextAlign.center),
         const Divider(height: 36, color: Color(0xFFDCE5DC)),
         for (final row in receipt.details) Padding(padding: const EdgeInsets.only(bottom: 16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(row.$1.toUpperCase(), style: const TextStyle(color: _green, fontSize: 11,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.center, children: [
+            Text(row.$1.toUpperCase(), textAlign: TextAlign.center, style: const TextStyle(color: _green, fontSize: 11,
               fontWeight: FontWeight.w700, letterSpacing: 0.7)),
-            const SizedBox(height: 3), Text(row.$2),
+            const SizedBox(height: 3), Text(row.$2, textAlign: TextAlign.center),
           ])),
-        Container(padding: const EdgeInsets.all(16),
+        Container(padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           decoration: BoxDecoration(color: const Color(0xFFEDFAE9), borderRadius: BorderRadius.circular(12)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child: Column(crossAxisAlignment: CrossAxisAlignment.center, children: [
             const Text('FINAL FARE', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-            Text(receipt.amount(receipt.total), style: const TextStyle(fontSize: 29, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 5),
+            Text(receipt.amount(receipt.total), textAlign: TextAlign.center, style: const TextStyle(fontSize: 29, fontWeight: FontWeight.w800)),
           ])),
         const SizedBox(height: 20),
         const Text('Completed trip • Keep this receipt for your records.', textAlign: TextAlign.center,
@@ -177,7 +178,7 @@ class ReceiptPaper extends StatelessWidget {
 Future<pw.Widget> _pdfText(String text, {double size = 12, bool bold = false}) async {
   final painter = TextPainter(text: TextSpan(text: text, style: TextStyle(
     color: _ink, fontSize: size, fontWeight: bold ? FontWeight.w700 : FontWeight.w400)),
-    textDirection: TextDirection.ltr)..layout(maxWidth: 460);
+    textAlign: TextAlign.center, textDirection: TextDirection.ltr)..layout(maxWidth: 460);
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder)..scale(3);
   painter.paint(canvas, Offset.zero);
@@ -203,19 +204,19 @@ Future<Uint8List> buildReceiptPdf(TripReceipt receipt) async {
     pw.Divider(height: 30, color: PdfColors.lightGreen),
   ];
   for (final row in receipt.details) {
-    blocks.add(pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+    blocks.add(pw.Center(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
       await _pdfText(row.$1.toUpperCase(), size: 10, bold: true),
       pw.SizedBox(height: 4), await _pdfText(row.$2), pw.SizedBox(height: 16),
-    ]));
+    ])));
   }
-  blocks.add(pw.Container(width: double.infinity, padding: const pw.EdgeInsets.all(16),
+  blocks.add(pw.Container(width: double.infinity, padding: const pw.EdgeInsets.symmetric(horizontal: 18, vertical: 12),
     color: PdfColor.fromHex('#EDFAE9'), child: pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+      crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
         await _pdfText('FINAL FARE', size: 11, bold: true), pw.SizedBox(height: 6),
         await _pdfText(receipt.amount(receipt.total), size: 26, bold: true),
       ])));
   blocks.add(pw.SizedBox(height: 20));
-  blocks.add(await _pdfText('Completed trip. Keep this receipt for your records.', size: 10));
+  blocks.add(pw.Center(child: await _pdfText('Completed trip. Keep this receipt for your records.', size: 10)));
   final document = pw.Document(title: 'Alpha trip receipt', author: _brand);
   document.addPage(pw.MultiPage(pageFormat: PdfPageFormat.a4, margin: const pw.EdgeInsets.all(42),
     build: (_) => blocks));
