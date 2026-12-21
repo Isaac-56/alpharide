@@ -3,9 +3,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../services/account_role_service.dart';
+import '../services/whatsapp_auth_service.dart';
+import '../legal/legal_consent_row.dart';
 import '../services/phone_verification_error.dart';
-import '../services/session_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -50,76 +50,11 @@ class _LoginScreenState extends State<LoginScreen> {
     showCountryPicker(
       context: context,
       showPhoneCode: true,
+      countryFilter: const ['SS'],
       onSelect: (Country country) {
         setState(() {
           _selectedCountry = country;
         });
-      },
-    );
-  }
-
-  void _showTerms() {
-    showDialog<void>(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          backgroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          titlePadding: const EdgeInsets.fromLTRB(
-            24,
-            28,
-            24,
-            0,
-          ),
-          contentPadding: const EdgeInsets.fromLTRB(
-            24,
-            14,
-            24,
-            8,
-          ),
-          actionsPadding: const EdgeInsets.only(
-            bottom: 16,
-          ),
-          title: const Text(
-            'Terms & Conditions',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: textColor,
-              fontSize: 22,
-              height: 1.2,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.4,
-            ),
-          ),
-          content: const Text(
-            'By continuing, you agree to AlphaRide’s Terms & Conditions and Privacy Policy.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: secondaryTextColor,
-              fontSize: 15,
-              height: 1.5,
-              fontWeight: FontWeight.w400,
-            ),
-          ),
-          actionsAlignment: MainAxisAlignment.center,
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-              },
-              child: const Text(
-                'Close',
-                style: TextStyle(
-                  color: textColor,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ],
-        );
       },
     );
   }
@@ -155,7 +90,7 @@ class _LoginScreenState extends State<LoginScreen> {
       case 'too-many-requests':
         return 'Too many verification attempts. Please wait a few minutes and try again.';
       case 'quota-exceeded':
-        return 'The SMS limit has been reached. Please try again later.';
+        return 'The verification request limit has been reached. Please try again later.';
       case 'network-request-failed':
         return 'Check your internet connection and try again.';
       case 'operation-not-allowed':
@@ -195,82 +130,14 @@ class _LoginScreenState extends State<LoginScreen> {
     _setLoading(true);
 
     try {
-      await AccountRoleService.instance.preflightPassengerRole(phoneNumber);
-
-      await FirebaseAuth.instance.verifyPhoneNumber(
-        phoneNumber: phoneNumber,
-        timeout: const Duration(seconds: 60),
-        verificationCompleted: (
-          PhoneAuthCredential credential,
-        ) async {
-          try {
-            SessionService.instance.beginSignIn();
-
-            try {
-              final UserCredential result =
-                  await FirebaseAuth.instance.signInWithCredential(credential);
-              final User? user = result.user;
-
-              if (user == null) {
-                throw StateError('Firebase did not return a signed-in user.');
-              }
-
-              await SessionService.instance.activateSession(user);
-            } catch (_) {
-              SessionService.instance.cancelSignIn();
-              rethrow;
-            }
-
-            if (!mounted) return;
-
-            _setLoading(false);
-
-            Navigator.of(context, rootNavigator: true).popUntil(
-              (Route<dynamic> route) => route.isFirst,
-            );
-          } on FirebaseAuthException catch (error) {
-            _setLoading(false);
-            _showMessage(_messageForAuthError(error));
-          } catch (_) {
-            _setLoading(false);
-            _showMessage(
-              'Automatic verification failed. Please request a new code.',
-            );
-          }
-        },
-        verificationFailed: (
-          FirebaseAuthException error,
-        ) {
-          if (!mounted) return;
-
-          _setLoading(false);
-          _showMessage(_messageForAuthError(error));
-        },
-        codeSent: (
-          String verificationId,
-          int? resendToken,
-        ) {
-          if (!mounted) return;
-
-          _setLoading(false);
-
-          Navigator.pushNamed(
-            context,
-            '/otp',
-            arguments: {
-              'phone': phoneNumber,
-              'verificationId': verificationId,
-            },
-          );
-        },
-        codeAutoRetrievalTimeout: (
-          String verificationId,
-        ) {
-          if (!mounted) return;
-
-          _setLoading(false);
-        },
-      );
+      final verificationId = await WhatsAppAuthService()
+          .requestCode(phoneNumber, 'passenger');
+      if (!mounted) return;
+      _setLoading(false);
+      await Navigator.pushNamed(context, '/otp', arguments: {
+        'phone': phoneNumber,
+        'verificationId': verificationId,
+      });
     } on FirebaseAuthException catch (error) {
       _setLoading(false);
       _showMessage(_messageForAuthError(error));
@@ -360,7 +227,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             horizontal: 8,
                           ),
                           child: Text(
-                            'We’ll send you a verification code by SMS to confirm your number.',
+                            'We’ll send a code to your WhatsApp from Bird Verify. Continue to request your code.',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               color: secondaryTextColor,
@@ -525,7 +392,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         const Align(
                           alignment: Alignment.centerLeft,
                           child: Text(
-                            'Standard SMS rates may apply.',
+                            'We will send your code through WhatsApp.',
                             style: TextStyle(
                               color: secondaryTextColor,
                               fontSize: 12.5,
@@ -537,84 +404,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
                         const Spacer(flex: 3),
 
-                        // Terms and privacy information
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          decoration: BoxDecoration(
-                            color: surfaceColor,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: borderColor,
-                              width: 1,
-                            ),
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Checkbox(
-                                value: _agree,
-                                activeColor: primaryColor,
-                                checkColor: Colors.black,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(5),
-                                ),
-                                side: const BorderSide(
-                                  color: secondaryTextColor,
-                                  width: 1.2,
-                                ),
-                                onChanged: (bool? value) {
-                                  setState(() {
-                                    _agree = value ?? false;
-                                  });
-                                },
-                              ),
-                              const SizedBox(width: 2),
-                              Expanded(
-                                child: GestureDetector(
-                                  onTap: _showTerms,
-                                  child: const Text.rich(
-                                    TextSpan(
-                                      style: TextStyle(
-                                        color: secondaryTextColor,
-                                        fontSize: 13,
-                                        height: 1.45,
-                                        fontWeight: FontWeight.w400,
-                                      ),
-                                      children: [
-                                        TextSpan(
-                                          text: 'I agree to AlphaRide’s ',
-                                        ),
-                                        TextSpan(
-                                          text: 'Terms & Conditions',
-                                          style: TextStyle(
-                                            color: textColor,
-                                            fontWeight: FontWeight.w600,
-                                            decoration:
-                                                TextDecoration.underline,
-                                          ),
-                                        ),
-                                        TextSpan(text: ' and '),
-                                        TextSpan(
-                                          text: 'Privacy Policy',
-                                          style: TextStyle(
-                                            color: textColor,
-                                            fontWeight: FontWeight.w600,
-                                            decoration:
-                                                TextDecoration.underline,
-                                          ),
-                                        ),
-                                        TextSpan(text: '.'),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
+                        LegalConsentRow(
+                          value: _agree,
+                          onChanged: (value) => setState(() => _agree = value),
                         ),
 
                         const SizedBox(height: 18),
@@ -670,4 +462,6 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 }
+
+
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
@@ -17,9 +18,11 @@ import '../widgets/custom_drawer.dart';
 import '../widgets/location_permission_request.dart';
 import 'destination_search.dart';
 import 'map_view.dart';
+import 'home_back_scope.dart';
 import 'order_confirmation_screen.dart';
 import 'order_panel.dart';
 import 'services/directions_service.dart';
+import 'services/pickup_location_policy.dart';
 
 bool shouldExpandRideOptionsAfterLocationSelection({
   required bool hasDestination,
@@ -34,7 +37,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   static const Color primaryColor = Color(0xFF39FF14);
 
   final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -64,6 +67,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   StreamSubscription<Position>? _positionStream;
   Position? _lastProcessedPosition;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _activeRideSubscription;
+  String? _activeRideId;
+  LatLng? _addressLocation;
+  DateTime? _addressRequestedAt;
 
   StreamSubscription<Map<String, dynamic>?>? _profileSubscription;
   Map<String, dynamic>? userData;
@@ -90,16 +97,68 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadUser();
     _checkPermission();
+    final uid = _auth.currentUser?.uid;
+    if (uid != null) {
+      _activeRideSubscription = FirebaseFirestore.instance
+          .collection('active_passenger_rides').doc(uid).snapshots(includeMetadataChanges: true).listen((snapshot) {
+        if (!mounted || snapshot.metadata.isFromCache) return;
+        final next = snapshot.data()?['rideId'] as String?;
+        final finished = _activeRideId != null && next == null;
+        _activeRideId = next;
+        if (finished) _resetCompletedBooking();
+      }, onError: (Object error) {
+        debugPrint('Unable to refresh active ride: $error');
+      });
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _auth.currentUser != null) unawaited(_directionsService.warmUp());
+    });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _activeRideSubscription?.cancel();
     _positionStream?.cancel();
     _profileSubscription?.cancel();
     _sheetController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _locationPermissionGranted && _activeRideId == null && _destinationLocation == null) {
+      unawaited(_getCurrentLocation());
+    }
+  }
+
+  void _resetCompletedBooking() {
+    _routeRequestId++; // Ignore any response belonging to the old journey.
+    setState(() {
+      _pickupManuallySelected = false;
+      if (!isRecentPickupPosition(_lastProcessedPosition)) {
+        _currentLocation = null;
+        _markers.clear();
+      }
+      _pickupLocation = _currentLocation;
+      pickupAddress = _currentLocation == null ? 'Detecting current location...' : 'My location';
+      _currentAddress = 'My location';
+      _destinationLocation = null;
+      destinationAddress = '';
+      _routePoints = const <LatLng>[];
+      _routeDistanceMeters = null;
+      _routeDuration = null;
+      _fareEstimates = const <String, RideFareQuote>{};
+      _isCalculatingFare = false;
+      _fareCalculationError = null;
+      _polylines.clear();
+      _markers.removeWhere((marker) => marker.markerId.value != 'me');
+    });
+    unawaited(_collapseOrderPanel());
+    unawaited(_getCurrentLocation());
   }
 
   Future<void> _loadUser() async {
@@ -192,9 +251,19 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
 
+      if (_currentLocation == null) {
+        try {
+          final cached = await Geolocator.getLastKnownPosition()
+              .timeout(const Duration(seconds: 1));
+          if (cached != null && isRecentPickupPosition(cached)) {
+            await _updateLocation(cached, centerCamera: true, resolveAddress: false);
+          }
+        } catch (_) { /* Fresh GPS below remains authoritative. */ }
+      }
       final Position position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 12),
         ),
       );
 
@@ -229,7 +298,10 @@ class _HomeScreenState extends State<HomeScreen> {
           _updateLocation(
             newPosition,
             centerCamera: false,
-            resolveAddress: false,
+            resolveAddress: _addressLocation == null ||
+                (DateTime.now().difference(_addressRequestedAt ?? DateTime(2000)).inSeconds >= 20 &&
+                 Geolocator.distanceBetween(_addressLocation!.latitude, _addressLocation!.longitude,
+                     newPosition.latitude, newPosition.longitude) >= 100),
           );
         },
         onError: (Object error) {
@@ -264,7 +336,7 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _currentLocation = updatedLocation;
 
-      if (!_pickupManuallySelected) {
+      if (!_pickupManuallySelected && _destinationLocation == null) {
         _pickupLocation = updatedLocation;
       }
 
@@ -296,11 +368,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (!resolveAddress) return;
 
-    await _resolveCurrentAddress();
-
-    if (!mounted) return;
-
-    setState(() {});
+    _addressLocation = updatedLocation;
+    _addressRequestedAt = DateTime.now();
+    // Coordinates and navigation are usable while the address label resolves.
+    unawaited(_resolveCurrentAddress().then((_) {
+      if (mounted) setState(() {});
+    }));
   }
 
   Future<void> _centerOnCurrentLocation() async {
@@ -329,14 +402,15 @@ class _HomeScreenState extends State<HomeScreen> {
     if (currentLocation == null) return;
 
     _currentAddress = 'My location';
-    if (!_pickupManuallySelected) pickupAddress = _currentAddress;
+    if (!_pickupManuallySelected && _destinationLocation == null) pickupAddress = _currentAddress;
 
     try {
       final List<Placemark> places = await placemarkFromCoordinates(
         currentLocation.latitude,
         currentLocation.longitude,
-      );
+      ).timeout(const Duration(seconds: 4));
 
+      if (!mounted || _currentLocation != currentLocation) return;
       if (places.isEmpty) return;
 
       final Placemark place = places.first;
@@ -371,14 +445,15 @@ class _HomeScreenState extends State<HomeScreen> {
       _currentAddress = addressParts.isEmpty
           ? 'My location'
           : addressParts.take(3).join(', ');
-      if (!_pickupManuallySelected) pickupAddress = _currentAddress;
+      if (!_pickupManuallySelected && _destinationLocation == null) pickupAddress = _currentAddress;
     } catch (error) {
+      if (!mounted || _currentLocation != currentLocation) return;
       debugPrint(
         'Unable to resolve address: $error',
       );
 
       _currentAddress = 'My location';
-      if (!_pickupManuallySelected) pickupAddress = _currentAddress;
+      if (!_pickupManuallySelected && _destinationLocation == null) pickupAddress = _currentAddress;
     }
   }
 
@@ -404,6 +479,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openDestinationSearch({
     required bool isPickup,
+    String? previousDestination,
   }) async {
     final LatLng? currentLocation = _currentLocation;
 
@@ -432,7 +508,7 @@ class _HomeScreenState extends State<HomeScreen> {
           latitude: initialSearchLocation.latitude,
           longitude: initialSearchLocation.longitude,
           pickupAddress: pickupAddress,
-          initialAddress: isPickup ? pickupAddress : destinationAddress,
+          initialAddress: isPickup ? pickupAddress : (previousDestination ?? destinationAddress),
           isPickup: isPickup,
           currentLatitude: currentLocation.latitude,
           currentLongitude: currentLocation.longitude,
@@ -675,6 +751,50 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  bool _backBookingStep() {
+    if (_scaffoldKey.currentState?.isDrawerOpen == true) {
+      _scaffoldKey.currentState?.closeDrawer();
+      return true;
+    }
+    if (_destinationLocation != null) {
+      final previousDestination = destinationAddress;
+      _routeRequestId++;
+      setState(() {
+        _destinationLocation = null;
+        destinationAddress = '';
+        if (!_pickupManuallySelected) {
+          _pickupLocation = _currentLocation;
+          pickupAddress = _currentAddress;
+        }
+        _routePoints = const <LatLng>[];
+        _routeDistanceMeters = null;
+        _routeDuration = null;
+        _fareEstimates = const <String, RideFareQuote>{};
+        _isCalculatingFare = false;
+        _fareCalculationError = null;
+        _polylines.clear();
+        _markers.removeWhere((marker) => marker.markerId.value == 'destination');
+      });
+      unawaited(_collapseOrderPanel());
+      unawaited(_openDestinationSearch(isPickup: false, previousDestination: previousDestination));
+      return true;
+    }
+    if (!_isSheetCollapsed) {
+      unawaited(_collapseOrderPanel());
+      return true;
+    }
+    if (_pickupManuallySelected) {
+      setState(() {
+        _pickupManuallySelected = false;
+        _pickupLocation = _currentLocation;
+        pickupAddress = _currentAddress;
+        _markers.removeWhere((marker) => marker.markerId.value == 'pickup');
+      });
+      return true;
+    }
+    return false;
+  }
+
   void _cancelFareCalculation() {
     if (!_isCalculatingFare) return;
 
@@ -822,7 +942,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final Color mapControlIconColor =
         isDarkMode ? Colors.white : const Color(0xFF111311);
 
-    return Scaffold(
+    return HomeBackScope(
+      onBackStep: _backBookingStep,
+      child: Scaffold(
       key: _scaffoldKey,
       drawer: CustomDrawer(
         userData: userData,
@@ -992,6 +1114,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           isPickup: false,
                         );
                       },
+                      onBack: _backBookingStep,
                       onConfirmRide: _openBookingConfirmation,
                       collapsed: _isSheetCollapsed,
                       onExpand: _expandOrderPanel,
@@ -1010,7 +1133,10 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
+      ),
     );
   }
 }
+
+
 

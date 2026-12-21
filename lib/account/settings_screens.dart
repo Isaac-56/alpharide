@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../theme_controller.dart';
+import '../legal/legal_document_screen.dart';
 import 'account_ui.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -248,96 +249,18 @@ class LegalInformationScreen extends StatelessWidget {
   const LegalInformationScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return AlphaPageScaffold(
-      title: 'Legal information',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          _LegalCard(
-            icon: Icons.privacy_tip_outlined,
-            title: 'Privacy',
-            body:
-                'AlphaRide uses account, location, and trip information to provide passenger services, improve safety, and support your account. Your location is used only when required by an active app feature and can be controlled from your phone settings.',
-          ),
-          const SizedBox(height: 14),
-          _LegalCard(
-            icon: Icons.description_outlined,
-            title: 'Terms of service',
-            body:
-                'By using AlphaRide, you agree to provide accurate account information, use the service responsibly, and follow local laws. Ride availability, estimates, and final fares can vary by route, traffic, and operating conditions.',
-          ),
-          const SizedBox(height: 14),
-          _LegalCard(
-            icon: Icons.health_and_safety_outlined,
-            title: 'Safety',
-            body:
-                'Verify the driver and vehicle before entering, wear a seat belt when available, and contact local emergency services if you are in immediate danger.',
-          ),
-          const SizedBox(height: 18),
-          Text(
-            'This in-app summary is provided for convenience. Publish your final company policies and official contact details before production release.',
-            style: TextStyle(
-              color: AlphaColors.muted(context),
-              fontSize: 12.5,
-              height: 1.45,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => const AlphaPageScaffold(
+    title: 'Legal information',
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('AlphaRide passenger documents', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+        SizedBox(height: 12),
+        Text('Operated by ALPHA NEXUS LTD. Effective 1 January 2027 · Version 1.0', style: TextStyle(fontSize: 16, height: 1.6)),
+        SizedBox(height: 16),
+        LegalDocumentLinks(),
+      ],
+    ),
+  );
 }
 
-class _LegalCard extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String body;
-
-  const _LegalCard({
-    required this.icon,
-    required this.title,
-    required this.body,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: AlphaColors.surface(context),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AlphaColors.border(context)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              Icon(icon, color: AlphaColors.primary, size: 24),
-              const SizedBox(width: 10),
-              Text(
-                title,
-                style: TextStyle(
-                  color: AlphaColors.text(context),
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            body,
-            style: TextStyle(
-              color: AlphaColors.muted(context),
-              fontSize: 14,
-              height: 1.55,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}

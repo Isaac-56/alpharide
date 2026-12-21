@@ -1,3 +1,4 @@
+import { showTripReceipt, downloadTripReceipt } from "./trip-receipt.mjs";
 import { configureAdminAppCheck } from "./app-attestation.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
 import { getAuth, getIdTokenResult, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
@@ -22,7 +23,7 @@ const api = {
   drivers: call("adminListDrivers"),
   passengers: call("adminListPassengers"),
   passengerDetails: call("adminGetPassengerDetails"),
-  passengerPhoto: call("adminGetPassengerPhoto"),
+  passengerPhoto: httpsCallable(functions, "adminGetPassengerPhoto", { timeout: 25000 }),
   deleteAccount: httpsCallable(functions, "adminDeleteAccount", { timeout: 120000 }),
   driverReview: call("adminGetDriverReview"),
   driverDocument: httpsCallable(functions, "adminGetDriverDocument", { timeout: 25000 }),
@@ -112,14 +113,25 @@ function setBusy(button, busy, label = "Working…") {
   button.disabled = busy; button.dataset.originalText ??= button.textContent; button.textContent = busy ? label : button.dataset.originalText;
 }
 
-function confirmAction({ title, message, confirmLabel = "Confirm", confirmPhone = "" }) {
+function confirmAction({ title, message, confirmLabel = "Confirm", confirmPhone = "", walletBalance = null }) {
   if (confirmResolver) confirmResolver(false);
   el.confirmTitle.textContent = title; el.confirmMessage.textContent = message; el.confirmAccept.textContent = confirmLabel; el.dialog.hidden = false;
   const input = $("#confirm-phone");
   $("#confirm-phone-label").hidden = !confirmPhone;
   input.value = "";
-  el.confirmAccept.disabled = Boolean(confirmPhone);
-  input.oninput = () => { el.confirmAccept.disabled = Boolean(confirmPhone) && input.value.replace(/\s+/g, "") !== confirmPhone; };
+  const clearance = $("#confirm-wallet-clear");
+  const reason = $("#confirm-delete-reason");
+  const needsClearance = walletBalance !== null && walletBalance !== 0;
+  $("#confirm-wallet-section").hidden = !needsClearance;
+  $("#confirm-wallet-amount").textContent = needsClearance ? `${money(walletBalance)} SSP` : "";
+  clearance.checked = false;
+  reason.value = "";
+  const validate = () => {
+    el.confirmAccept.disabled = (Boolean(confirmPhone) && input.value.replace(/\s+/g, "") !== confirmPhone) ||
+      (needsClearance && (!clearance.checked || reason.value.trim().length < 5));
+  };
+  input.oninput = validate; clearance.onchange = validate; reason.oninput = validate;
+  validate();
   requestAnimationFrame(() => (confirmPhone ? input : el.confirmAccept).focus());
   return new Promise((resolve) => { confirmResolver = resolve; });
 }
@@ -296,6 +308,8 @@ async function renderDocumentPreview({ path, kind, driverId, link, image, status
 function updateReviewButtonState() {
   const review = selectedDriverId ? driverReviews.get(selectedDriverId) : null;
   el.saveReview.disabled = !selectedDriverId;
+  $("#approve-driver").disabled = !review;
+  $("#reject-driver").disabled = !review;
   const missing = review?.missingRequirements || [];
   el.saveReview.title = el.reviewStatus.value === "approved" && missing.length
     ? `Approval needs: ${missing.join(", ")}`
@@ -402,7 +416,7 @@ async function loadLedger(driverId) {
   try {
     const result = await api.transactions({ driverId }); const txs = Array.isArray(result.data?.transactions) ? result.data.transactions : []; el.ledger.replaceChildren();
     if (!txs.length) { const row = cellRow(["No wallet transactions yet."]); row.firstElementChild.colSpan = 5; el.ledger.append(row); return; }
-    txs.forEach((item) => { const credit = item.type === "top_up"; const type = item.type === "ride_fee" ? "Ride fee" : credit ? "Office recharge" : "Access change"; el.ledger.append(cellRow([dateTime(item.createdAtMillis), type, `${credit ? "+" : item.amount ? "−" : ""}${money(item.amount)} ${item.currencyCode || "SSP"}`, `${money(item.balanceAfter)} ${item.currencyCode || "SSP"}`, item.reference || item.rideId || item.note || "—"], { 2: item.amount ? (credit ? "credit" : "debit") : "" })); });
+    txs.forEach((item) => { const credit = item.type === "top_up"; const type = item.type === "account_deletion_adjustment" ? "Balance cleared for deletion" : item.type === "ride_fee" ? "Ride fee" : credit ? "Office recharge" : "Access change"; el.ledger.append(cellRow([dateTime(item.createdAtMillis), type, `${credit || item.adjustment > 0 ? "+" : item.amount ? "−" : ""}${money(item.amount)} ${item.currencyCode || "SSP"}`, `${money(item.balanceAfter)} ${item.currencyCode || "SSP"}`, item.reference || item.rideId || item.note || "—"], { 2: item.amount ? (credit ? "credit" : "debit") : "" })); });
   } catch (error) { el.ledger.replaceChildren(); const row = cellRow([readableError(error)]); row.firstElementChild.colSpan = 5; el.ledger.append(row); }
 }
 
@@ -455,11 +469,25 @@ function downloadRechargePdf(receipt) {
   const lines = ["ALPHA RIDE - WALLET RECHARGE RECEIPT", `Receipt: ${receiptNumber}`, `Date: ${dateTime(receipt.createdAtMillis)}`, `Driver: ${receipt.driverName || receipt.driverId || "-"}`, `Phone: ${receipt.phoneNumber || "-"}`, `Plate: ${receipt.plateNumber || "-"}`, `Amount: ${money(receipt.amount)} SSP`, `Balance before: ${money(receipt.balanceBefore)} SSP`, `Balance after: ${money(receipt.balanceAfter)} SSP`, `Administrator: ${receipt.administratorEmail || "Authorized admin"}`, `Note: ${receipt.note || "-"}`];
   downloadPdfDocument(lines, `AlphaRide-Recharge-${safeDocumentToken(receiptNumber, "Receipt")}.pdf`);
 }
-function downloadRideReceiptPdf(receipt) {
-  if (!receipt) return;
-  const receiptNumber = receipt.receiptNumber || `RIDE-${safeDocumentToken(receipt.rideId || receipt.receiptId, "RECEIPT")}`;
-  const lines = ["ALPHA RIDE - TRIP RECEIPT", `Receipt: ${receiptNumber}`, `Completed: ${dateTime(receipt.completedAtMillis)}`, `Ride: ${receipt.rideId || "-"}`, `Service: ${vehicleClassLabel(receipt.rideOptionId)}`, `Driver: ${receipt.driverName || receipt.driverId || "-"}`, `Car: ${receipt.plateNumber || "-"} ${receipt.vehicle || ""}`, `Route: ${receipt.pickupAddress || "Pickup"} to ${receipt.destinationAddress || "Destination"}`, `Fare: ${money(receipt.finalFare)} ${receipt.currencyCode || "SSP"}`, `Waiting: ${money(receipt.waitingCharge)} SSP`, `Alpha fee: ${money(receipt.platformFee)} SSP`, `Driver net: ${money(receipt.driverNetFare)} SSP`, `Payment: ${receipt.paymentMethod || "cash"}`];
-  downloadPdfDocument(lines, `AlphaRide-Trip-${safeDocumentToken(receiptNumber, receipt.rideId || "Receipt")}.pdf`);
+async function downloadRideReceiptPdf(receipt) {
+  try { await downloadTripReceipt(receipt); }
+  catch (error) { showToast(readableError(error), "error"); }
+}
+function appendTripReceiptActions(container, receipt) {
+  const view = document.createElement("button"); view.type = "button";
+  view.className = "text-button"; view.textContent = "View receipt";
+  view.addEventListener("click", () => {
+    try { showTripReceipt(receipt); }
+    catch (error) { showToast(readableError(error), "error"); }
+  });
+  const download = document.createElement("button"); download.type = "button";
+  download.className = "text-button"; download.textContent = "Download PDF";
+  download.addEventListener("click", async () => {
+    setBusy(download, true, "Preparing…");
+    try { await downloadRideReceiptPdf(receipt); }
+    finally { setBusy(download, false); }
+  });
+  container.append(view, download);
 }
 
 function showRechargeReceipt(receipt) {
@@ -483,7 +511,7 @@ function renderReceipts() {
   const query = el.receiptSearch.value.trim().toLowerCase();
   const filtered = receipts.filter((receipt) => !query || [receipt.receiptNumber, receipt.rideId, receipt.driverId, receipt.passengerId, receipt.pickupAddress, receipt.destinationAddress].join(" ").toLowerCase().includes(query));
   el.receiptCount.textContent = `${filtered.length} of ${receipts.length} receipts`; el.receiptsBody.replaceChildren();
-  filtered.forEach((item) => { const row = cellRow([dateTime(item.completedAtMillis), item.receiptNumber || "Pending", vehicleClassLabel(item.rideOptionId), `${item.pickupAddress || "Pickup"} → ${item.destinationAddress || "Destination"}`, `${money(item.finalFare)} ${item.currencyCode || "SSP"}`, `${money(item.platformFee)} SSP`, `${money(item.driverNetFare)} SSP`, ""], { 1: "receipt-number", 5: "credit" }); const button = document.createElement("button"); button.type = "button"; button.className = "text-button"; button.textContent = "Download PDF"; button.addEventListener("click", () => downloadRideReceiptPdf(item)); row.lastElementChild.append(button); el.receiptsBody.append(row); });
+  filtered.forEach((item) => { const row = cellRow([dateTime(item.completedAtMillis), item.receiptNumber || "Pending", vehicleClassLabel(item.rideOptionId), `${item.pickupAddress || "Pickup"} → ${item.destinationAddress || "Destination"}`, `${money(item.finalFare)} ${item.currencyCode || "SSP"}`, `${money(item.platformFee)} SSP`, `${money(item.driverNetFare)} SSP`, ""], { 1: "receipt-number", 5: "credit" }); appendTripReceiptActions(row.lastElementChild, item); el.receiptsBody.append(row); });
   if (!filtered.length) { const row = cellRow(["No receipts match this search."]); row.firstElementChild.colSpan = 8; el.receiptsBody.append(row); }
 }
 
@@ -547,8 +575,7 @@ function renderCommissionDetails() {
       `${money(trip.finalFare)} ${trip.currencyCode}`, `${money(trip.platformFee)} ${trip.currencyCode}`, `${money(trip.driverNetFare)} ${trip.currencyCode}`,
       `${trip.paymentMethod || "cash"}\nWaiting: ${money(trip.waitingCharge)} ${trip.currencyCode}`, "",
     ]);
-    const download = document.createElement("button"); download.type = "button"; download.className = "secondary"; download.textContent = "Download";
-    download.addEventListener("click", () => downloadRideReceiptPdf(trip)); row.lastElementChild.append(download); body.append(row);
+    appendTripReceiptActions(row.lastElementChild, trip); body.append(row);
   });
   if (!matching.length) body.append(cellRow(["No completed trips match these filters.", "", "", "", "", "", "", "", ""]));
   $("#commission-detail-summary").textContent = `${money(commissionTotals.totalCommission)} SSP commission · ${money(commissionTotals.totalRides)} completed trips in selected filters · showing ${matching.length} of ${commissionTrips.length} loaded trips. Category totals above are all-time.`;
@@ -639,6 +666,7 @@ function renderRides() {
       ? `Payable now ${money(liveFare)} SSP · ${rideDistance(ride)} · ${rideWaiting(ride)} · meter updated ${dateTime(ride.lastTrackedAtMillis)}`
       : `Fare ${money(liveFare)} SSP · Alpha fee ${money(ride.platformFee)} SSP · ${ride.paymentMethod || "cash"}`;
     const operations = cell.querySelector(".ride-operations");
+    if (ride.status === "completed") appendTripReceiptActions(operations, ride);
     if (ride.status === "in_progress") {
       const warning = document.createElement("p");
       warning.textContent = "Confirm the fare and cancellation reason with both parties before using the emergency control.";
@@ -673,7 +701,7 @@ async function loadRides({ silent = false } = {}) {
   finally { ridesRefreshing = false; if (!silent) setBusy(el.refreshRides, false); }
 }
 
-function activityLabel(action) { return ({ driver_review_status: "Driver review", driver_vehicle_class: "Vehicle classes", wallet_top_up: "Wallet recharge", wallet_status: "Wallet access", commission_rate: "Commission rate", business_settings: "Finance controls", active_ride_cancelled: "Active ride cancelled" })[action] || action.replaceAll("_", " "); }
+function activityLabel(action) { return ({ driver_review_status: "Driver review", driver_vehicle_class: "Vehicle classes", wallet_top_up: "Wallet recharge", wallet_status: "Wallet access", account_wallet_cleared: "Balance cleared for deletion", account_deleted: "Account deleted", test_data_reset: "Test data reset", commission_rate: "Commission rate", business_settings: "Finance controls", active_ride_cancelled: "Active ride cancelled" })[action] || action.replaceAll("_", " "); }
 async function loadActivity() {
   setBusy(el.refreshActivity, true, "Refreshing…"); el.activityBody.replaceChildren();
   try {
@@ -720,7 +748,21 @@ el.rechargeForm.addEventListener("submit", async (event) => {
 el.saveVehicleClass.addEventListener("click", async () => { const driver = selectedDriver(); if (!driver?.requiresVehicleClass) return; const vehicleClasses = $$("#vehicle-classes input:checked").map((input) => input.value); if (!vehicleClasses.length) return showToast("Select at least one Alpha ride class.", "error"); const labels = vehicleClasses.map(vehicleClassLabel).join(", "); const approved = await confirmAction({ title: "Change ride classes?", message: `Assign ${el.name.textContent} to ${labels} after physical inspection?`, confirmLabel: "Save classes" }); if (!approved) return; setBusy(el.saveVehicleClass, true); try { await api.vehicleClass({ driverId: driver.driverId, vehicleClasses }); showToast("Driver ride classes updated."); await Promise.all([loadDrivers(), loadOverview()]); } catch (error) { showToast(readableError(error), "error"); } finally { setBusy(el.saveVehicleClass, false); } });
 
 el.commissionForm.addEventListener("submit", async (event) => { event.preventDefault(); const categories = {}; $$(".finance-category").forEach((card) => { const values = {}; card.querySelectorAll("input").forEach((input) => { values[input.dataset.field] = Number(input.value); }); categories[card.dataset.category] = values; }); const approved = await confirmAction({ title: "Update finance controls?", message: "New quotes and rides will use these category fares and commission percentages. Existing rides will not change.", confirmLabel: "Save controls" }); if (!approved) return; const button = el.commissionForm.querySelector("button[type=submit]"); setBusy(button, true, "Saving…"); try { await api.setBusinessSettings({ categories, exchangeRates: { usdToSsp: Number(el.exchangeUsd.value || 0), etbToSsp: Number(el.exchangeEtb.value || 0) } }); showToast("Finance controls updated for new rides."); await Promise.all([loadCommission(), loadActivity(), loadOverview()]); } catch (error) { showToast(readableError(error), "error"); } finally { setBusy(button, false); } });
-el.saveReview.addEventListener("click", async () => { const driver = selectedDriver(); if (!driver) return; const status = el.reviewStatus.value; const review = driverReviews.get(driver.driverId); if (!review) return showToast("The driver review is still loading. Try again in a moment.", "error"); if (status === "approved" && review.readyForApproval !== true) { const missing = review.missingRequirements || []; return showToast(missing.length ? `Approval needs: ${missing.join("; ")}.` : "Complete every identity and document check before approval.", "error"); } const note = el.reviewNote.value.trim(); const approved = await confirmAction({ title: `${rideStatusLabel(status)} this driver?`, message: status === "approved" ? `Approve ${el.name.textContent} after checking the identity photo, personal details, vehicle and both licence images?` : `Change ${el.name.textContent}'s review status to ${status}${note ? ` with note: ${note}` : "."}`, confirmLabel: "Save status" }); if (!approved) return; setBusy(el.saveReview, true); try { await api.reviewStatus({ driverId: driver.driverId, reviewStatus: status, note }); driverReviews.delete(driver.driverId); showToast("Driver review status updated."); await Promise.all([loadDrivers(), loadOverview(), loadDriverReview(driver.driverId)]); } catch (error) { showToast(readableError(error), "error"); } finally { setBusy(el.saveReview, false); updateReviewButtonState(); } });
+$("#approve-driver").addEventListener("click", () => {
+  el.reviewStatus.value = "approved";
+  el.saveReview.click();
+});
+$("#reject-driver").addEventListener("click", () => {
+  el.reviewStatus.value = "rejected";
+  $("#driver-account-controls").scrollIntoView({ behavior: "smooth", block: "start" });
+  el.reviewNote.focus({ preventScroll: true });
+  showToast("Add a review note, then save the rejected status.");
+});
+$("#retry-driver-documents").addEventListener("click", () => {
+  if (selectedDriverId) renderDriverReview(driverReviews.get(selectedDriverId));
+});
+
+el.saveReview.addEventListener("click", async () => { const driver = selectedDriver(); if (!driver) return; const status = el.reviewStatus.value; const review = driverReviews.get(driver.driverId); if (!review) return showToast("The driver review is still loading. Try again in a moment.", "error"); if (status === "approved" && review.readyForApproval !== true) { const missing = review.missingRequirements || []; return showToast(missing.length ? `Approval needs: ${missing.join("; ")}.` : "Complete every identity and document check before approval.", "error"); } const note = el.reviewNote.value.trim(); const approved = await confirmAction({ title: `${rideStatusLabel(status)} this driver?`, message: status === "approved" ? `Approve ${el.name.textContent} after checking the identity photo, personal details, vehicle and both licence images?` : `Change ${el.name.textContent}'s review status to ${status}${note ? ` with note: ${note}` : "."}`, confirmLabel: "Save status" }); if (!approved) return; setBusy(el.saveReview, true); $("#approve-driver").disabled = true; $("#reject-driver").disabled = true; try { await api.reviewStatus({ driverId: driver.driverId, reviewStatus: status, note }); driverReviews.delete(driver.driverId); showToast("Driver review status updated."); await Promise.all([loadDrivers(), loadOverview(), loadDriverReview(driver.driverId)]); } catch (error) { showToast(readableError(error), "error"); } finally { setBusy(el.saveReview, false); updateReviewButtonState(); } });
 el.saveWalletStatus.addEventListener("click", async () => { const driver = selectedDriver(); if (!driver) return; const status = el.walletStatusSelect.value; const approved = await confirmAction({ title: status === "suspended" ? "Suspend wallet access?" : "Restore wallet access?", message: status === "suspended" ? `${el.name.textContent} will be unable to go online or accept rides.` : `${el.name.textContent} may work again if the wallet has enough credit.`, confirmLabel: status === "suspended" ? "Suspend access" : "Restore access" }); if (!approved) return; setBusy(el.saveWalletStatus, true); try { await api.walletStatus({ driverId: driver.driverId, status, note: "Updated from Alpha Admin" }); showToast("Wallet access updated."); await Promise.all([loadDrivers(), loadLedger(driver.driverId), loadOverview()]); } catch (error) { showToast(readableError(error), "error"); } finally { setBusy(el.saveWalletStatus, false); } });
 
 setInterval(() => {
@@ -734,6 +776,7 @@ setInterval(() => {
 }, 15000);
 
 onAuthStateChanged(auth, async (user) => {
+  document.querySelectorAll(".trip-receipt-dialog").forEach((dialog) => dialog.close());
   closePassengerDetail(false);
   documentRenderId++;
   for (const prefix of ["licence-front", "licence-back", "identity-photo"]) {
@@ -896,19 +939,21 @@ passengerUi.more.addEventListener("click", () => loadPassengers(true));
 passengerUi.search.addEventListener("input", renderPassengers);
 
 
-async function deleteRegisteredAccount({ uid, role, phoneNumber, name, button }) {
+async function deleteRegisteredAccount({ uid, role, phoneNumber, name, button, walletBalance = null }) {
   if (!phoneNumber) return showToast("Refresh the account to load its complete phone number.", "error");
   const approved = await confirmAction({ title: `Delete ${role} account?`,
-    message: `Permanently delete ${name || role} (${phoneNumber})? This removes Firebase sign-in, profile, documents and registration links so the number can sign up freshly. Ride and financial history is retained. Active rides and unsettled driver wallets must be resolved first. Type ${phoneNumber} to confirm.`,
-    confirmLabel: "Delete permanently", confirmPhone: phoneNumber });
+    message: `Permanently delete ${name || role} (${phoneNumber})? This removes Firebase sign-in, profile, documents and registration links so the number can sign up freshly. Ride and financial history is retained. Active rides must be resolved first. Clearing a wallet records an accounting adjustment; it does not send a refund or collect a debt. Type ${phoneNumber} to confirm.`,
+    confirmLabel: walletBalance ? "Clear balance and delete" : "Delete permanently", confirmPhone: phoneNumber, walletBalance });
   if (!approved) return;
   setBusy(button, true, "Deleting…");
   try {
-    await api.deleteAccount({ uid, role, confirmPhone: phoneNumber });
+    await api.deleteAccount({ uid, role, confirmPhone: phoneNumber,
+      clearWallet: walletBalance !== null && walletBalance !== 0 && $("#confirm-wallet-clear").checked,
+      expectedBalance: walletBalance, reason: $("#confirm-delete-reason").value.trim() });
     if (role === "passenger") closePassengerDetail(false);
     driverReviews.delete(uid);
     showToast("Account deleted. The phone number can register again.");
-    await Promise.all([loadPassengers(), loadDrivers({ preserveSelection: false }), loadOverview()]);
+    await Promise.all([loadPassengers(), loadDrivers({ preserveSelection: false }), loadOverview(), loadActivity()]);
   } catch (error) { showToast(readableError(error), "error"); }
   finally { setBusy(button, false); }
 }
@@ -916,6 +961,7 @@ $("#delete-driver-account").addEventListener("click", () => {
   const driver = selectedDriver();
   if (driver) void deleteRegisteredAccount({ uid: driver.driverId, role: "driver",
     phoneNumber: driver.phoneNumber, name: `${driver.firstName || ""} ${driver.lastName || ""}`.trim(),
-    button: $("#delete-driver-account") });
+    button: $("#delete-driver-account"), walletBalance: Number(driver.wallet?.balance ?? 0) });
 });
+
 

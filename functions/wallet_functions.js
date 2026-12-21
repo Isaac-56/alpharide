@@ -358,6 +358,10 @@ exports.adminCreditDriverWallet = callable(async (request) => {
       );
     }
 
+    if (profileSnapshot.data()?.accountDeleting === true) {
+      throw new HttpsError("failed-precondition", "Account deletion is in progress. The wallet cannot be recharged.");
+    }
+
     const before = walletState(walletSnapshot.exists ? walletSnapshot.data() : {});
     const after = applyWalletCredit({ wallet: before, amount });
     const profile = profileSnapshot.data();
@@ -485,6 +489,9 @@ exports.adminSetDriverWalletStatus = callable(async (request) => {
 
   await db.runTransaction(async (transaction) => {
     const walletSnapshot = await transaction.get(walletRef);
+    if (walletSnapshot.data()?.accountDeleting === true) {
+      throw new HttpsError("failed-precondition", "Account deletion is in progress. Wallet access cannot be changed.");
+    }
     const before = walletState(walletSnapshot.exists ? walletSnapshot.data() : {});
     const after = walletState({ ...before, status });
     const now = FieldValue.serverTimestamp();
@@ -665,6 +672,17 @@ exports.adminSetDriverReviewStatus = callable(async (request) => {
       reviewedBy: administrator.uid,
       updatedAt: now,
     });
+    // The photo passed the same transaction's readiness checks. Keep its
+    // final decision consistent with the account approved by the reviewer.
+    if (reviewStatus === "approved") {
+      transaction.update(photoCheckRef, {
+        status: "approved",
+        reviewerMessage: note,
+        reviewedAt: now,
+        reviewedBy: administrator.uid,
+        updatedAt: now,
+      });
+    }
     transaction.create(auditRef, {
       action: "driver_review_status",
       driverId,
@@ -697,6 +715,7 @@ exports.adminListWalletTransactions = callable(async (request) => {
         transactionId: document.id,
         type: data.type ?? "",
         amount: data.amount ?? 0,
+        adjustment: data.adjustment ?? null,
         balanceBefore: data.balanceBefore ?? 0,
         balanceAfter: data.balanceAfter ?? 0,
         currencyCode: data.currencyCode ?? "SSP",
@@ -719,4 +738,5 @@ exports.adminGetDriverDocument = callable(
   createAdminDocumentLoader({ requireAdmin, db, storage: getStorage(), HttpsError }),
   "The driver document could not be loaded. Try again.",
 );
+
 

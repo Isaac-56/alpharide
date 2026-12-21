@@ -161,6 +161,16 @@ class DirectionsService {
       : _functions =
             functions ?? FirebaseFunctions.instanceFor(region: region);
 
+  /// Start the zero-minimum-instance service while the passenger is choosing a
+  /// destination. This makes no Google route request and never blocks the UI.
+  Future<void> warmUp() async {
+    try {
+      await _functions.httpsCallable('calculateRoute',
+        options: HttpsCallableOptions(timeout: const Duration(seconds: 10)),
+      ).call<dynamic>(<String, bool>{'warmup': true});
+    } catch (_) { /* The real request reports any actionable failure. */ }
+  }
+
   Future<DrivingRoute> getShortestDrivingRoute({
     required LatLng origin,
     required LatLng destination,
@@ -284,3 +294,4 @@ class DirectionsException implements Exception {
   @override
   String toString() => message;
 }
+
