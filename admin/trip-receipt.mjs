@@ -16,6 +16,8 @@ export function receiptModel(record) {
   fields.push(['Pickup', record.pickupAddress || 'Not recorded'],
     ['Destination', record.destinationAddress || 'Not recorded'],
     ['Payment method', record.paymentMethod === 'cash' ? 'Cash' : record.paymentMethod || 'Not recorded']);
+  const distance = record.actualDistanceMeters;
+  if (Number.isFinite(distance) && distance >= 0) fields.push(["Distance travelled", `${(distance / 1000).toFixed(2)} km`]);
   const waiting = record.waitingCharge;
   if (Number.isFinite(waiting) && waiting > 0 && waiting <= record.finalFare) {
     fields.push(['Ride fare', amount(record.finalFare - waiting, currency)], ['Waiting charge', amount(waiting, currency)]);
@@ -143,3 +145,4 @@ export function showTripReceipt(record) {
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
   document.body.append(dialog); dialog.showModal(); close.focus();
 }
+

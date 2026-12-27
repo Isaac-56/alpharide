@@ -1,7 +1,7 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
-const SEARCH_WINDOW_MS = 180000;
+const { SEARCH_WINDOW_MS } = require("./dispatch_logic");
 const millis = (value) => typeof value?.toMillis === "function" ? value.toMillis() : null;
 
 function dispatchSchedule(ride) {
@@ -57,3 +57,4 @@ function createDispatchQueue({ db, queue, dispatchRide, clock = Date.now }) {
 }
 
 module.exports = { createDispatchQueue, dispatchSchedule };
+

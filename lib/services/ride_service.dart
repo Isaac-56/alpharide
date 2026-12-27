@@ -20,6 +20,14 @@ class RideService {
   }) : _functions = functions,
        _firestore = firestore;
 
+  Future<void> warmBooking() async {
+    try {
+      await _functions.httpsCallable('createRide',
+        options: HttpsCallableOptions(timeout: const Duration(seconds: 10)))
+        .call<dynamic>(<String, bool>{'warmup': true});
+    } on Object { /* The real booking reports any failure. */ }
+  }
+
   Future<RideCreationResult> createRide({
     required String pickupAddress,
     required double pickupLatitude,
@@ -31,7 +39,8 @@ class RideService {
     required String paymentMethod,
   }) async {
     try {
-      final HttpsCallable callable = _functions.httpsCallable('createRide');
+      final HttpsCallable callable = _functions.httpsCallable('createRide',
+        options: HttpsCallableOptions(timeout: const Duration(seconds: 30)));
       final HttpsCallableResult<dynamic> result = await callable.call<dynamic>(
         <String, dynamic>{
           'pickup': <String, dynamic>{
@@ -147,4 +156,5 @@ class RideService {
     );
   }
 }
+
 

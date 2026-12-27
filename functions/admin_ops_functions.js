@@ -152,6 +152,7 @@ function ridePayload(document, nowMillis = Date.now()) {
     receiptNumber: text(data.receiptNumber),
     currencyCode: text(data.currencyCode) || "SSP",
     routeDistanceMeters: number(data.routeDistanceMeters),
+    actualDistanceMeters: Number.isFinite(data.actualDistanceMeters) ? data.actualDistanceMeters : null,
     requestedAtMillis: millis(data.requestedAt),
     updatedAtMillis: millis(data.updatedAt),
     completedAtMillis: millis(data.completedAt),
@@ -460,6 +461,7 @@ exports.adminListReceipts = callable(async (request) => {
         destinationAddress: text(destination.address),
         paymentMethod: text(data.paymentMethod),
         finalFare: number(data.finalFare),
+        actualDistanceMeters: Number.isFinite(data.actualDistanceMeters) ? data.actualDistanceMeters : null,
         waitingCharge: number(data.waitingCharge),
         platformFee: number(data.platformFee),
         driverNetFare: number(data.driverNetFare),
@@ -776,6 +778,7 @@ exports.adminGetCommissionDetails = callable(async (request) => {
         pickupAddress: text(data.pickup?.address), destinationAddress: text(data.destination?.address),
         finalFare: number(data.finalFare), platformFee: number(data.platformFee), driverNetFare: number(data.driverNetFare),
         paymentMethod: text(data.paymentMethod), routeDistanceMeters: number(data.routeDistanceMeters),
+    actualDistanceMeters: Number.isFinite(data.actualDistanceMeters) ? data.actualDistanceMeters : null,
         waitingCharge: number(data.waitingCharge), completedAtMillis: millis(data.completedAt), currencyCode: text(data.currencyCode) || "SSP",
       };
     }),
@@ -807,6 +810,7 @@ exports.adminListPassengers = callable(async (request) => {
   });
   return { passengers, nextCursor: snapshot.docs.length > limit ? page.at(-1).id : null };
 }, "Passenger accounts could not be loaded. Try again.");
+
 
 
 

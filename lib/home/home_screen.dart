@@ -671,28 +671,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ..addAll(
             <Polyline>[
               Polyline(
-                polylineId: const PolylineId('road-route-shadow'),
-                color: Colors.black.withValues(alpha: 0.28),
-                width: 15,
-                jointType: JointType.round,
-                startCap: Cap.roundCap,
-                endCap: Cap.roundCap,
-                geodesic: false,
-                zIndex: 1,
-                points: route.points,
-              ),
-              Polyline(
-                polylineId: const PolylineId('road-route-edge'),
-                color: const Color(0xFF12300F),
-                width: 11,
-                jointType: JointType.round,
-                startCap: Cap.roundCap,
-                endCap: Cap.roundCap,
-                geodesic: false,
-                zIndex: 2,
-                points: route.points,
-              ),
-              Polyline(
                 polylineId: const PolylineId('road-route'),
                 color: primaryColor,
                 width: 8,
@@ -718,7 +696,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           );
       });
 
-      await _fitRoutePoints(route.points);
+      unawaited(_fitRoutePoints(route.points).catchError((Object error) {
+        debugPrint("Unable to frame route: $error");
+      }));
     } catch (error) {
       debugPrint('Unable to calculate road route: $error');
 
@@ -1137,6 +1117,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 }
+
 
 
 

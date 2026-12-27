@@ -29,6 +29,7 @@ const {
   resolveDriverRideLock,
   resolveCompletedRideFare,
   resolveTrackedRideProgress,
+  resolveTrackedRideBatch,
   resolveWaitingInterval,
   validateDriverRideTransition,
 } = require("./lifecycle_logic");
@@ -380,7 +381,8 @@ exports.recordRideProgress = onCall(
     try {
       const driverId = requireAuthenticatedDriver(request);
       const rideId = validateRideId(request.data?.rideId);
-      const point = normalizeRideProgressPoint(request.data?.point);
+      const points = request.data?.points;
+      const point = points == null ? normalizeRideProgressPoint(request.data?.point) : null;
       const rideRef = db.collection("rides").doc(rideId);
       let trackedDistanceMeters = 0;
 
@@ -403,11 +405,21 @@ exports.recordRideProgress = onCall(
         }
 
         const now = Timestamp.now();
-        const progress = progressFromSnapshot(snapshot, point, now);
+        const progress = points == null
+          ? progressFromSnapshot(snapshot, point, now)
+          : resolveTrackedRideBatch({
+            previousPoint: snapshot.get("lastTrackedLocation"),
+            previousAtMillis: snapshot.get("lastTrackedAt")?.toMillis(),
+            lastSampleAtMillis: snapshot.get("lastProgressSampleAtMs"),
+            trackedDistanceMeters: snapshot.get("trackedDistanceMeters") ?? 0,
+            points, startedAtMillis: snapshot.get("startedAt")?.toMillis(),
+            nowMillis: now.toMillis(),
+          });
         trackedDistanceMeters = progress.trackedDistanceMeters;
         transaction.update(rideRef, {
           lastTrackedLocation: progress.point,
-          lastTrackedAt: now,
+          lastTrackedAt: Timestamp.fromMillis(progress.pointAtMillis),
+          ...(points == null ? {} : { lastProgressSampleAtMs: progress.lastSampleAtMillis }),
           trackedDistanceMeters,
           liveDistanceFare: calculateFare({
             rideOptionId: snapshot.get("rideOptionId"), distanceMeters: trackedDistanceMeters,
@@ -463,6 +475,8 @@ exports.updateRideStatus = onCall(
 
       let resolvedStatus = requestedStatus;
       let resolvedFinalFare = null;
+      let resolvedActualDistance = null;
+      let resolvedCompletionPoint = null;
       let resolvedAccounting = null;
       let resolvedWaitingCharge = 0;
       let resolvedWaitingSeconds = 0;
@@ -486,6 +500,8 @@ exports.updateRideStatus = onCall(
         if (currentStatus === requestedStatus) {
           resolvedStatus = currentStatus;
           resolvedFinalFare = rideSnapshot.get("finalFare") ?? null;
+          resolvedActualDistance = rideSnapshot.get("actualDistanceMeters") ?? null;
+          resolvedCompletionPoint = rideSnapshot.get("actualDestination") ?? null;
           resolvedWaitingCharge = rideSnapshot.get("waitingCharge") ?? 0;
           resolvedWaitingSeconds = rideSnapshot.get("waitingSeconds") ?? 0;
           if (currentStatus === "completed") {
@@ -551,13 +567,14 @@ exports.updateRideStatus = onCall(
 
         if (transition.status === "in_progress") {
           const pickup = rideSnapshot.get("pickup");
+          const startPoint = request.data?.startPoint == null ? null : normalizeRideProgressPoint(request.data.startPoint);
           Object.assign(rideUpdate, {
             liveDistanceFare: calculateFare({
               rideOptionId: rideSnapshot.get("rideOptionId"), distanceMeters: 0,
               allowZeroDistance: true, farePolicy: rideSnapshot.get("farePolicy"),
             }),
             trackedDistanceMeters: 0,
-            lastTrackedLocation: {
+            lastTrackedLocation: startPoint ?? {
               latitude: pickup?.latitude,
               longitude: pickup?.longitude,
               accuracy: 0,
@@ -567,14 +584,33 @@ exports.updateRideStatus = onCall(
         }
 
         if (transition.completed) {
-          const progress = completionPoint == null
-            ? null
+          const pendingPoints = request.data?.pendingPoints;
+          const pending = Array.isArray(pendingPoints) && pendingPoints.length
+            ? resolveTrackedRideBatch({
+              previousPoint: rideSnapshot.get("lastTrackedLocation"),
+              previousAtMillis: rideSnapshot.get("lastTrackedAt")?.toMillis(),
+              lastSampleAtMillis: rideSnapshot.get("lastProgressSampleAtMs"),
+              trackedDistanceMeters: rideSnapshot.get("trackedDistanceMeters") ?? 0,
+              points: pendingPoints, startedAtMillis: rideSnapshot.get("startedAt")?.toMillis(),
+              nowMillis: now.toMillis(),
+            }) : null;
+          const progress = completionPoint == null ? null : pending
+            ? resolveTrackedRideProgress({
+              previousPoint: pending.point, previousAtMillis: pending.pointAtMillis,
+              trackedDistanceMeters: pending.trackedDistanceMeters,
+              nextPoint: completionPoint, nowMillis: now.toMillis(),
+            })
             : progressFromSnapshot(rideSnapshot, completionPoint, now);
+          if (!completionPoint || progress?.rejectedJump) {
+            throw new HttpsError("failed-precondition",
+              "Trip location could not be verified. Keep precise GPS on and retry ending the trip.");
+          }
           const actualDistanceMeters = progress?.trackedDistanceMeters ??
             rideSnapshot.get("trackedDistanceMeters") ?? 0;
+          resolvedActualDistance = actualDistanceMeters;
           const plannedDestination = rideSnapshot.get("destination");
-          const actualDestinationPoint = progress?.point ??
-            rideSnapshot.get("lastTrackedLocation") ?? plannedDestination;
+          const actualDestinationPoint = completionPoint;
+          resolvedCompletionPoint = completionPoint;
           const distanceToPlannedDestination = haversineDistanceMeters(
             actualDestinationPoint,
             plannedDestination,
@@ -616,11 +652,10 @@ exports.updateRideStatus = onCall(
 
           resolvedFinalFare = resolveCompletedRideFare({
             estimatedFare: rideSnapshot.get("estimatedFare"),
-            finalFare: rideSnapshot.get("finalFare"),
+            finalFare: null,
             waitingCharge: resolvedWaitingCharge,
             rideOptionId: rideSnapshot.get("rideOptionId"),
-            actualDistanceMeters: completionPoint || rideSnapshot.get("lastTrackedLocation")
-              ? actualDistanceMeters : undefined,
+            actualDistanceMeters,
             farePolicy: rideSnapshot.get("farePolicy") ?? farePolicyFor(
               {},
               rideSnapshot.get("rideOptionId"),
@@ -754,6 +789,7 @@ exports.updateRideStatus = onCall(
             plannedDestination: rideSnapshot.get("destination"),
             paymentMethod: rideSnapshot.get("paymentMethod"),
             routeDistanceMeters: rideUpdate.actualDistanceMeters,
+            actualDistanceMeters: rideUpdate.actualDistanceMeters,
             endedEarly: rideUpdate.endedEarly,
             completionReason: rideUpdate.completionReason,
             estimatedFare: rideSnapshot.get("estimatedFare"),
@@ -806,7 +842,7 @@ exports.updateRideStatus = onCall(
       // Arrival/start do not change the presence's ride ID. Avoid rewriting it
       // after the authoritative status transaction on every button press.
       if (resolvedStatus === "completed") await syncDriverPresenceRide(
-        driverId, rideId, true, completionPoint,
+        driverId, rideId, true, resolvedCompletionPoint,
       ).catch((presenceError) => {
         logger.warn("Could not synchronize active driver presence", {
           rideId,
@@ -820,6 +856,7 @@ exports.updateRideStatus = onCall(
         rideId,
         status: resolvedStatus,
         finalFare: resolvedFinalFare,
+        actualDistanceMeters: resolvedActualDistance,
         platformCommissionBps:
           resolvedAccounting?.platformCommissionBps ?? null,
         platformFee: resolvedAccounting?.platformFee ?? null,
@@ -1014,5 +1051,6 @@ exports.releaseFinishedDriverPresence = onDocumentDeleted(
     await syncDriverPresenceRide(event.params.driverId, rideId, true);
   },
 );
+
 
 

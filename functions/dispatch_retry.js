@@ -2,13 +2,12 @@
 
 const { randomUUID } = require("node:crypto");
 const {
-  DISPATCH_ALGORITHM_VERSION, DISPATCH_RADIUS_METERS, MAX_DRIVER_OFFERS, OFFER_WINDOW_MS,
+  DISPATCH_ALGORITHM_VERSION, DISPATCH_RADIUS_METERS, MAX_DRIVER_OFFERS, OFFER_WINDOW_MS, SEARCH_WINDOW_MS, DISPATCH_RADIUS_STEPS,
   selectPresenceCandidates, profileAllowsDispatch,
 } = require("./dispatch_logic");
 const { walletRideEligibility, estimatedPlatformFee } = require("./wallet_logic");
 const { PLATFORM_COMMISSION_BPS } = require("./accounting_logic");
 
-const SEARCH_WINDOW_MS = 180000;
 const NO_CANDIDATE_RETRY_MS = 3000;
 const LEASE_MS = 45000;
 const UNANSWERED_RETRY_COOLDOWN_MS = 60000;
@@ -120,7 +119,8 @@ function createDispatchEngine({ db, realtimeDb, Timestamp, FieldValue, sendPush,
       // Stable sorting retains distance/category ordering within each attempt count.
       const candidates = nearby.sort((a, b) =>
         (Number(offerCounts[a.driverId]) || (attempted.includes(a.driverId) ? 1 : 0)) -
-        (Number(offerCounts[b.driverId]) || (attempted.includes(b.driverId) ? 1 : 0)));
+        (Number(offerCounts[b.driverId]) || (attempted.includes(b.driverId) ? 1 : 0)) ||
+        a.distanceToPickupMeters - b.distanceToPickupMeters || a.driverId.localeCompare(b.driverId));
       const verified = [];
       const exclusionCounts = { busy: 0, unapprovedOrWrongVehicle: 0, wallet: 0 };
       let scanned = 0;
@@ -173,6 +173,7 @@ function createDispatchEngine({ db, realtimeDb, Timestamp, FieldValue, sendPush,
         }
         const expiry = Timestamp.fromMillis(Math.min(claim.deadline, commitMs + (offered.length ? OFFER_WINDOW_MS : NO_CANDIDATE_RETRY_MS)));
         for (const driverId of previousIds) {
+          if (Number(lastRejections[driverId]) >= Number(lastOffers[driverId]) && rejected.has(driverId)) continue;
           tx.set(offerRef(driverId, rideId), { status: "expired", respondedAt: FieldValue.serverTimestamp() }, { merge: true });
         }
         const round = (Number(current.get("dispatchRound")) || 0) + 1;
@@ -207,6 +208,9 @@ function createDispatchEngine({ db, realtimeDb, Timestamp, FieldValue, sendPush,
           driverLastOfferAtMs: nextLastOffers, driverOfferCounts: nextOfferCounts,
           dispatchState: driverIds.length ? "offers_created" : "waiting_for_drivers",
           dispatchCandidateCount: driverIds.length, dispatchScannedCandidateCount: scanned,
+          dispatchSearchRadiusMeters: offered.length
+            ? DISPATCH_RADIUS_STEPS.find(radius => radius >= offered[0].distanceToPickupMeters) ?? DISPATCH_RADIUS_METERS
+            : DISPATCH_RADIUS_METERS,
           dispatchExclusionCounts: exclusionCounts,
           dispatchAlgorithmVersion: DISPATCH_ALGORITHM_VERSION,
           dispatchAttemptedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
@@ -240,5 +244,6 @@ function createDispatchEngine({ db, realtimeDb, Timestamp, FieldValue, sendPush,
   return { dispatchRide };
 }
 module.exports = { createDispatchEngine, SEARCH_WINDOW_MS, NO_CANDIDATE_RETRY_MS };
+
 
 

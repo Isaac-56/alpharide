@@ -12,7 +12,8 @@ const sample = {
 };
 test('customer receipt keeps actual totals, Juba date and private finance separate', async () => {
   const { receiptModel } = await import(modulePath);
-  const model = receiptModel(sample);
+  const model = receiptModel({...sample, actualDistanceMeters: 4200});
+  assert.deepEqual(model.fields.find(([label]) => label === 'Distance travelled'), ['Distance travelled', '4.20 km']);
   assert.equal(model.total, '38,500 SSP');
   assert.deepEqual(model.fields.find(([label]) => label === 'Ride fare'), ['Ride fare', '38,000 SSP']);
   assert.deepEqual(model.fields[1], ['Completed (Juba, UTC+02)', '2026-12-21 00:05']);
@@ -71,3 +72,4 @@ test('preview uses text nodes for addresses and supports closing the dialog', as
     assert.equal(dialog.removed, true);
   } finally { global.document = previous; }
 });
+

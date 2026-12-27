@@ -11,10 +11,11 @@ import 'package:share_plus/share_plus.dart';
 class TripReceipt {
   TripReceipt({required this.rideId, required this.total, required this.currency,
     required this.pickup, required this.destination, required this.payment,
-    this.number = '', this.completedAt, this.waiting});
+    this.number = '', this.completedAt, this.waiting, this.actualDistanceMeters});
   final String rideId, currency, pickup, destination, payment, number;
   final num total;
   final num? waiting;
+  final num? actualDistanceMeters;
   final DateTime? completedAt;
 
   static TripReceipt? fromRide(String id, Map<String, dynamic> data) {
@@ -32,6 +33,7 @@ class TripReceipt {
       payment: data['paymentMethod']?.toString() ?? 'Not recorded',
       number: data['receiptNumber']?.toString() ?? '',
       completedAt: date is Timestamp ? date.toDate() : null,
+      actualDistanceMeters: data['actualDistanceMeters'] is num && (data['actualDistanceMeters'] as num).isFinite && (data['actualDistanceMeters'] as num) >= 0 ? data['actualDistanceMeters'] as num : null,
       waiting: wait is num && wait.isFinite && wait >= 0 && wait <= fare ? wait : null);
   }
 
@@ -47,6 +49,7 @@ class TripReceipt {
       (number.isEmpty ? 'Trip reference' : 'Receipt number', number.isEmpty ? rideId : number),
       if (date != null) ('Completed (Juba, UTC+02)', '${date.year}-${two(date.month)}-${two(date.day)} ${two(date.hour)}:${two(date.minute)}'),
       ('Pickup', pickup), ('Destination', destination),
+      if (actualDistanceMeters != null) ('Distance travelled', '${(actualDistanceMeters! / 1000).toStringAsFixed(2)} km'),
       ('Payment method', payment == 'cash' ? 'Cash' : payment),
       if (waiting != null && waiting! > 0) ...[
         ('Ride fare', amount(total - waiting!)), ('Waiting charge', amount(waiting!)),
@@ -222,3 +225,4 @@ Future<Uint8List> buildReceiptPdf(TripReceipt receipt) async {
     build: (_) => blocks));
   return document.save();
 }
+

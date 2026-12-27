@@ -24,7 +24,7 @@ Assert-Command 'Release configuration needs attention. Stop here and send the sh
 
 npm --prefix functions ci
 Assert-Command 'Backend dependency installation failed.'
-firebase deploy --only 'functions:passengerSearchPlaces,functions:passengerGetPlace,functions:calculateRoute,functions:createRide,functions:passengerNearbyDrivers,functions:prepareDriverAvailability,functions:scheduleRideDispatch,functions:processRideDispatch,functions:retryRideDispatch,functions:acceptRideOffer,functions:rejectRideOffer,functions:passengerAssignedDriverLocation,functions:adminDeleteAccount,functions:getAssignedDriverPhoto,functions:getAssignedPassengerPhoto,functions:updateRideStatus,functions:releaseFinishedDriverPresence' --project alpha-ride-29708
+firebase deploy --only 'functions:passengerSearchPlaces,functions:passengerGetPlace,functions:calculateRoute,functions:createRide,functions:passengerNearbyDrivers,functions:prepareDriverAvailability,functions:scheduleRideDispatch,functions:processRideDispatch,functions:retryRideDispatch,functions:acceptRideOffer,functions:rejectRideOffer,functions:passengerAssignedDriverLocation,functions:adminDeleteAccount,functions:getAssignedDriverPhoto,functions:getAssignedPassengerPhoto,functions:updateRideStatus,functions:recordRideProgress,functions:setRideWaiting,functions:expireRideOffers,functions:customerServiceCreateRide,functions:cancelRide,functions:adminListRides,functions:adminListReceipts,functions:adminGetCommissionDetails,functions:releaseFinishedDriverPresence' --project alpha-ride-29708
 Assert-Command 'Phase 1 backend deployment failed.'
 
 foreach ($app in $apps) {
@@ -52,4 +52,5 @@ foreach ($app in $apps) {
 }
 Write-Host 'Both signed APKs are ready for your brother to test. Device attestation and map delivery are not yet confirmed.'
 Invoke-Item $releaseFolder
+
 

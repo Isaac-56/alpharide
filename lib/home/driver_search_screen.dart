@@ -1,4 +1,4 @@
-import '../receipts/trip_receipt.dart';
+import '../receipts/trip_completion_sheet.dart';
 import '../core/widgets/visible_clock.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -104,7 +104,7 @@ class _DriverSearchScreenState extends State<DriverSearchScreen>
     _listenToRide();
     // The server owns the search deadline and throttles duplicate retries.
     // The scheduled worker also continues matching while this app is closed.
-    _dispatchRetryTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+    _dispatchRetryTimer = Timer.periodic(const Duration(seconds: 8), (_) {
       unawaited(_retryDriverMatching());
     });
 
@@ -121,6 +121,10 @@ class _DriverSearchScreenState extends State<DriverSearchScreen>
         _dispatchRetryInFlight) {
       return;
     }
+    final due = _liveState?.offerExpiresAt;
+    // Task queue owns matching. Poll only as recovery when a due time is
+    // overdue, never while another driver has a valid response window.
+    if (due != null && due.add(const Duration(seconds: 2)).isAfter(DateTime.now())) return;
     _dispatchRetryInFlight = true;
     try {
       await _rideService.retryDriverMatching(widget.rideId);
@@ -1265,69 +1269,6 @@ class _PassengerWaitingCard extends StatelessWidget {
   }
 }
 
-class _ReceiptRow extends StatelessWidget {
-  const _ReceiptRow({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: <Widget>[
-        Expanded(
-          child: Text(
-            label,
-            style: TextStyle(color: AlphaColors.muted(context)),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.right,
-            style: TextStyle(
-              color: AlphaColors.text(context),
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ReceiptLocation extends StatelessWidget {
-  const _ReceiptLocation({required this.icon, required this.value});
-
-  final IconData icon;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Icon(icon, size: 18, color: primaryColor),
-        const SizedBox(width: 9),
-        Expanded(
-          child: Text(
-            value,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: AlphaColors.text(context),
-              fontSize: 13,
-              height: 1.35,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class RideCompletionReceipt extends StatelessWidget {
   const RideCompletionReceipt({
     super.key,
@@ -1340,142 +1281,22 @@ class RideCompletionReceipt extends StatelessWidget {
   final String pickupAddress;
   final String destinationAddress;
   final VoidCallback onDone;
+
   @override
-  Widget build(BuildContext sheetContext) {
-    final Color backgroundColor = AlphaColors.background(sheetContext);
-    final Color textColor = AlphaColors.text(sheetContext);
-    final Color mutedColor = AlphaColors.muted(sheetContext);
-    return SafeArea(
-      top: false,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.9,
-        ),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(22, 24, 22, 26),
-          decoration: BoxDecoration(
-            color: backgroundColor,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Flexible(
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      const Align(
-                        alignment: Alignment.center,
-                        child: CircleAvatar(
-                          radius: 31,
-                          backgroundColor: primaryColor,
-                          child: Icon(
-                            Icons.check_rounded,
-                            color: Colors.black,
-                            size: 38,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Text(
-                        'Trip completed',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: textColor,
-                          fontSize: 27,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Thanks for riding with AlphaRide.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: mutedColor, fontSize: 14.5),
-                      ),
-                      const SizedBox(height: 22),
-                      Container(
-                        padding: const EdgeInsets.all(18),
-                        decoration: BoxDecoration(
-                          color: AlphaColors.surface(sheetContext),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: AlphaColors.border(sheetContext),
-                          ),
-                        ),
-                        child: Column(
-                          children: <Widget>[
-                            _ReceiptRow(
-                              label: 'Final fare',
-                              value:
-                                  '${RideOption.formatAmount(state.fare)} ${state.currencyCode}',
-                            ),
-                            if (state.waitingCharge > 0) ...<Widget>[
-                              const SizedBox(height: 10),
-                              _ReceiptRow(
-                                label: 'Distance fare',
-                                value:
-                                    '${RideOption.formatAmount((state.fare - state.waitingCharge).clamp(0, state.fare).toInt())} ${state.currencyCode}',
-                              ),
-                              const SizedBox(height: 10),
-                              _ReceiptRow(
-                                label: 'Customer waiting',
-                                value:
-                                    '${RideOption.formatAmount(state.waitingCharge)} ${state.currencyCode}',
-                              ),
-                            ],
-                            const SizedBox(height: 12),
-                            const _ReceiptRow(label: 'Payment', value: 'Cash'),
-                            const SizedBox(height: 16),
-                            _ReceiptLocation(
-                              icon: Icons.my_location_rounded,
-                              value: pickupAddress,
-                            ),
-                            const SizedBox(height: 10),
-                            _ReceiptLocation(
-                              icon: Icons.flag_rounded,
-                              value: destinationAddress,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextButton.icon(
-                onPressed: () => openTripReceipt(sheetContext, state.rideId),
-                icon: const Icon(Icons.receipt_long),
-                label: const Text('View receipt / Share PDF'),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                height: 56,
-                child: ElevatedButton(
-                  onPressed: onDone,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: primaryColor,
-                    foregroundColor: Colors.black,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(17),
-                    ),
-                  ),
-                  child: const Text(
-                    'Done',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => TripCompletionSheet(
+    rideId: state.rideId,
+    total: state.fare,
+    currency: state.currencyCode,
+    onDone: onDone,
+    subtitle: 'Thanks for riding with AlphaRide.',
+    details: [
+      if (state.actualDistanceMeters != null)
+        ('Distance travelled', '${(state.actualDistanceMeters! / 1000).toStringAsFixed(2)} km'),
+      ('Ride fare', TripCompletionSheet.amount(state.fare - state.waitingCharge, state.currencyCode)),
+      ('Waiting charge', TripCompletionSheet.amount(state.waitingCharge, state.currencyCode)),
+      ('Payment method', state.paymentMethod == 'cash' ? 'Cash' : state.paymentMethod),
+      ('Pickup', pickupAddress),
+      ('Drop-off', state.actualDestinationAddress ?? destinationAddress),
+    ],
+  );
 }
-
-

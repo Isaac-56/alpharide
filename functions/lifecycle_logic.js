@@ -58,6 +58,8 @@ function resolveTrackedRideProgress({
       point: next,
       trackedDistanceMeters: Math.round(currentDistance),
       segmentDistanceMeters: 0,
+      pointAtMillis: nowMillis,
+      rejectedJump: false,
     });
   }
 
@@ -67,19 +69,50 @@ function resolveTrackedRideProgress({
   // Ignore GPS drift and physically implausible jumps. The generous speed cap
   // still covers emergency driving while preventing a forged fare increase.
   const maximumPlausibleSegment = Math.min(50000, elapsedSeconds * 60 + Math.min(100, elapsedSeconds * 5));
-  const acceptedSegment =
-    segment >= MIN_TRACKED_MOVEMENT_METERS &&
-    segment <= maximumPlausibleSegment
-      ? segment
-      : 0;
+  const rejectedJump = segment > maximumPlausibleSegment || nowMillis < previousAtMillis;
+  // Keep the last movement anchor if small fixes accumulate. A rejected jump
+  // must never advance either the trusted location or its timestamp.
+  const minimumMovement = Math.max(MIN_TRACKED_MOVEMENT_METERS,
+    Math.min(15, (previous.accuracy + next.accuracy) / 2));
+  const acceptedSegment = !rejectedJump && segment >= minimumMovement ? segment : 0;
+  const retainAnchor = rejectedJump || (segment > 0 && acceptedSegment === 0);
   return Object.freeze({
-    point: segment > maximumPlausibleSegment ? previous : next,
+    point: retainAnchor ? previous : next,
+    pointAtMillis: retainAnchor ? previousAtMillis : nowMillis,
+    rejectedJump,
     trackedDistanceMeters: Math.min(
       MAX_TRACKED_DISTANCE_METERS,
       Math.round(currentDistance + acceptedSegment),
     ),
     segmentDistanceMeters: Math.round(acceptedSegment),
   });
+}
+
+// Batch GPS fixes in capture order. The server owns the distance and rate;
+// last sample time makes retries idempotent even when a response was lost.
+function resolveTrackedRideBatch({ previousPoint, previousAtMillis, lastSampleAtMillis,
+  trackedDistanceMeters = 0, points, startedAtMillis, nowMillis }) {
+  if (!Array.isArray(points) || points.length < 1 || points.length > 120 ||
+      !Number.isFinite(startedAtMillis) || !Number.isFinite(nowMillis)) {
+    throw new RangeError("ride progress batch is invalid");
+  }
+  let progress = { point: previousPoint, pointAtMillis: previousAtMillis,
+    trackedDistanceMeters, rejectedJump: false };
+  let sampleTime = lastSampleAtMillis ?? previousAtMillis ?? startedAtMillis;
+  for (const raw of points) {
+    const time = raw?.capturedAtMs;
+    if (!Number.isSafeInteger(time) || time > nowMillis + 5000) {
+      throw new RangeError("ride progress sample time is invalid");
+    }
+    if (time < startedAtMillis - 5000 || time <= sampleTime) continue;
+    progress = resolveTrackedRideProgress({
+      previousPoint: progress.point, previousAtMillis: progress.pointAtMillis,
+      trackedDistanceMeters: progress.trackedDistanceMeters,
+      nextPoint: raw, nowMillis: Math.min(time, nowMillis),
+    });
+    sampleTime = time;
+  }
+  return { ...progress, lastSampleAtMillis: sampleTime };
 }
 
 const DRIVER_RIDE_TRANSITIONS = Object.freeze({
@@ -271,7 +304,9 @@ module.exports = {
   resolveDriverRideLock,
   resolveCompletedRideFare,
   resolveTrackedRideProgress,
+  resolveTrackedRideBatch,
   resolveWaitingInterval,
   validateDriverRideTransition,
 };
+
 

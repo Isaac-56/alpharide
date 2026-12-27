@@ -1,4 +1,4 @@
-import { showTripReceipt, downloadTripReceipt } from "./trip-receipt.mjs";
+import { showTripReceipt, downloadTripReceipt } from "./trip-receipt.mjs?v=20261227-distance";
 import { configureAdminAppCheck } from "./app-attestation.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
 import { getAuth, getIdTokenResult, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";

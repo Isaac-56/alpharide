@@ -223,7 +223,8 @@ class DirectionsService {
   }) async {
     try {
       final HttpsCallable callable =
-          _functions.httpsCallable('calculateRoute');
+          _functions.httpsCallable('calculateRoute',
+            options: HttpsCallableOptions(timeout: const Duration(seconds: 18)));
       final HttpsCallableResult<dynamic> result =
           await callable.call<dynamic>(
         <String, dynamic>{
@@ -294,4 +295,5 @@ class DirectionsException implements Exception {
   @override
   String toString() => message;
 }
+
 

@@ -84,6 +84,10 @@ class RideLiveState {
   final int? finalFare;
   final String currencyCode;
   final int? liveDistanceFare;
+  final int? actualDistanceMeters;
+  final DateTime? offerExpiresAt;
+  final String? actualDestinationAddress;
+  final String paymentMethod;
   final bool isWaiting;
   final DateTime? waitingStartedAt;
   final int waitingSeconds;
@@ -101,6 +105,10 @@ class RideLiveState {
     required this.finalFare,
     required this.currencyCode,
     this.liveDistanceFare,
+    this.actualDistanceMeters,
+    this.offerExpiresAt,
+    this.actualDestinationAddress,
+    this.paymentMethod = "cash",
     this.isWaiting = false,
     this.waitingStartedAt,
     this.waitingSeconds = 0,
@@ -191,6 +199,12 @@ class RideLiveState {
                 .clamp(0, 1000000000)
                 .toInt()
           : null,
+      offerExpiresAt: _optionalTimestamp(data['offerExpiresAt']),
+      actualDistanceMeters: data['actualDistanceMeters'] is num
+          ? _nonNegativeInt(data['actualDistanceMeters']) : null,
+      actualDestinationAddress: data['actualDestination'] is Map
+          ? (data['actualDestination'] as Map)['address']?.toString() : null,
+      paymentMethod: data['paymentMethod']?.toString() ?? 'cash',
       isWaiting: data['isWaiting'] == true,
       waitingStartedAt: _optionalTimestamp(data['waitingStartedAt']),
       waitingSeconds: _nonNegativeInt(data['waitingSeconds']),
@@ -273,3 +287,4 @@ DateTime? _optionalTimestamp(Object? raw) {
   if (raw is DateTime) return raw;
   return null;
 }
+

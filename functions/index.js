@@ -445,6 +445,12 @@ exports.retryRideDispatch = onCall(
     if (!ride.exists || ride.get("passengerId") !== passengerId) {
       throw new HttpsError("permission-denied", "This ride belongs to another passenger.");
     }
+    const due = ride.get("offerExpiresAt");
+    const lease = ride.get("dispatchLeaseUntil");
+    if ((due instanceof Timestamp && due.toMillis() > Date.now()) ||
+        (lease instanceof Timestamp && lease.toMillis() > Date.now())) {
+      return { rideId, status: ride.get("status") };
+    }
     try {
       return { rideId, status: await dispatchRide({ rideId }) };
     } catch (error) {
@@ -1055,6 +1061,9 @@ exports.createRide = onCall(
   async (request) => {
     try {
       const passengerId = requireAuthenticatedUser(request);
+      // Warm the booking handler while the confirmation page is visible.
+      // Authentication and App Check still run; no ride or fare is written.
+      if (request.data?.warmup === true) return { ready: true };
       const [role, quoteSnapshot] = await Promise.all([
         db.collection("account_roles").doc(passengerId).get(),
         db.collection("passenger_route_quotes").doc(passengerId).get(),
@@ -1632,6 +1641,7 @@ exports.expireRideOffers = onSchedule(
     }
   },
 );
+
 
 
 
