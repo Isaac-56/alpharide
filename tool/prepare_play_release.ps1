@@ -12,6 +12,30 @@ $apps = @(
 function Assert-Command([string]$Message) {
     if ($LASTEXITCODE -ne 0) { throw $Message }
 }
+# Match CI's Flutter SDK so newer tooling cannot silently migrate the Gradle wrapper.
+$flutterVersionOutput = flutter --version --machine
+Assert-Command 'Flutter version check failed.'
+$flutterVersion = ($flutterVersionOutput -join "`n") | ConvertFrom-Json
+if ($flutterVersion.frameworkVersion -ne '3.47.1') {
+    throw "Flutter $($flutterVersion.frameworkVersion) is installed; the release workflow uses Flutter 3.47.1. Select that SDK before retrying."
+}
+function Restore-ReleaseGradleWrapper {
+    $wrapper = 'android/gradle/wrapper/gradle-wrapper.properties'
+    $committedLines = git show "HEAD:$wrapper"
+    Assert-Command 'Could not read the committed Gradle wrapper.'
+    $committed = ($committedLines -join "`n").TrimEnd() + "`n"
+    if ($committed -notmatch '(?m)^distributionUrl=.*gradle-[0-9.]+-(bin|all)\.zip\s*$') {
+        throw 'The committed Gradle distribution URL is invalid.'
+    }
+    $local = Get-Content -LiteralPath $wrapper -Raw
+    if (($local -replace "`r`n", "`n").TrimEnd() -ne $committed.TrimEnd()) {
+        $backup = Join-Path ([IO.Path]::GetTempPath()) ("alpha-gradle-wrapper-" + [guid]::NewGuid().ToString('N') + '.properties')
+        Copy-Item -LiteralPath $wrapper -Destination $backup
+        [IO.File]::WriteAllText((Join-Path (Get-Location).Path $wrapper), $committed, [Text.Encoding]::ASCII)
+        Write-Host "Restored the committed Gradle wrapper. Local backup: $backup"
+    }
+    Write-Host ($committedLines | Where-Object { $_ -match '^distributionUrl=' })
+}
 foreach ($app in $apps) {
     Set-Location $app.Root
     git -c http.version=HTTP/1.1 -c http.lowSpeedLimit=100 -c http.lowSpeedTime=60 -c gc.auto=0 -c maintenance.auto=false fetch --no-tags origin '+refs/heads/feat/bird-whatsapp-otp:refs/remotes/origin/feat/bird-whatsapp-otp'
@@ -19,6 +43,7 @@ foreach ($app in $apps) {
     git -c gc.auto=0 -c maintenance.auto=false switch --detach origin/feat/bird-whatsapp-otp
     Assert-Command 'Checkout failed. Keep local changes.'
     if (-not (Test-Path 'android\key.properties')) { throw "Release signing is missing for $($app.Name)." }
+    Restore-ReleaseGradleWrapper
 }
 # Use the same JDK as the existing release signing setup.
 $javaBin = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin' } else { $null }
@@ -54,8 +79,10 @@ foreach ($app in $apps) {
     } finally { Pop-Location }
     flutter pub get
     Assert-Command 'Flutter dependencies failed.'
+    Restore-ReleaseGradleWrapper
     flutter build apk --release --no-pub --build-number=$BuildNumber --dart-define=ALPHA_APP_CHECK_DEBUG=false
     Assert-Command "APK build failed for $($app.Name)."
+    Restore-ReleaseGradleWrapper
     flutter build appbundle --release --no-pub --build-number=$BuildNumber --dart-define=ALPHA_APP_CHECK_DEBUG=false
     Assert-Command "Bundle build failed for $($app.Name)."
     Copy-Item 'build\app\outputs\flutter-apk\app-release.apk' (Join-Path $output "$($app.Name).apk")
