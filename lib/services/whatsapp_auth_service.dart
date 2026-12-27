@@ -30,10 +30,31 @@ class WhatsAppAuthService {
         : 'This installation could not be verified. Contact Alpha support with code $reference. No WhatsApp code was requested.',
   );
 
+  static Future<String?>? _tokenInFlight;
+
+  static Future<String?> _sharedToken() {
+    final pending = _tokenInFlight;
+    if (pending != null) return pending;
+    final request = Future<String?>.sync(() => FirebaseAppCheck.instance.getToken())
+        .timeout(const Duration(seconds: 8))
+        .whenComplete(() => _tokenInFlight = null);
+    _tokenInFlight = request;
+    return request;
+  }
+
+  /// Start verification while the user types. Never sends or requests an OTP.
+  static Future<void> warmAttestation() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android &&
+        defaultTargetPlatform != TargetPlatform.iOS) return;
+    try {
+      await _sharedToken().timeout(const Duration(seconds: 8));
+    } on Object { /* The real request retains its normal error handling. */ }
+  }
+
   Future<void> _checkAttestation() async {
     try {
       final token = await (getAppCheckToken?.call() ??
-          FirebaseAppCheck.instance.getToken()).timeout(attestationTimeout);
+          _sharedToken()).timeout(attestationTimeout);
       // Reject missing/placeholder tokens locally, before calling the backend.
       // Firebase still validates the token signature and app identity.
       if (token == null || token.split('.').length != 3) {
@@ -139,4 +160,5 @@ class WhatsAppAuthService {
     return token;
   }
 }
+
 

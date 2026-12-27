@@ -20,6 +20,21 @@ foreach ($app in $apps) {
     Assert-Command 'Checkout failed. Keep local changes.'
     if (-not (Test-Path 'android\key.properties')) { throw "Release signing is missing for $($app.Name)." }
 }
+# Use the same JDK as the existing release signing setup.
+$javaBin = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin' } else { $null }
+function Resolve-JavaTool([string]$Name) {
+    if ($javaBin) {
+        $candidate = Join-Path $javaBin ($Name + '.exe')
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+    $command = Get-Command ($Name + '.exe') -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+    $candidate = Join-Path $env:ProgramFiles ('Android\Android Studio\jbr\bin\' + $Name + '.exe')
+    if (Test-Path -LiteralPath $candidate) { return $candidate }
+    throw "Java tool $Name is not available. Configure the existing Android Studio JDK."
+}
+$keytool = Resolve-JavaTool 'keytool'
+$jarsigner = Resolve-JavaTool 'jarsigner'
 Set-Location $passengerRoot
 npm --prefix functions ci
 Assert-Command 'Backend dependencies failed.'
@@ -44,7 +59,16 @@ foreach ($app in $apps) {
     flutter build appbundle --release --no-pub --build-number=$BuildNumber --dart-define=ALPHA_APP_CHECK_DEBUG=false
     Assert-Command "Bundle build failed for $($app.Name)."
     Copy-Item 'build\app\outputs\flutter-apk\app-release.apk' (Join-Path $output "$($app.Name).apk")
-    Copy-Item 'build\app\outputs\bundle\release\app-release.aab' (Join-Path $output "$($app.Name).aab")
+    $bundle = Join-Path $output "$($app.Name).aab"
+    Copy-Item 'build\app\outputs\bundle\release\app-release.aab' $bundle
+    $verification = & $jarsigner '-J-Duser.language=en' '-J-Duser.country=US' -verify $bundle
+    Assert-Command 'Bundle signature verification failed.'
+    if (($verification -join "`n") -notmatch 'jar verified') { throw "Unsigned bundle: $bundle" }
+    $certificate = & $keytool '-J-Duser.language=en' '-J-Duser.country=US' -printcert -jarfile $bundle
+    Assert-Command 'Bundle certificate check failed.'
+    if (($certificate -join "`n") -notmatch '98:E9:53:55:D5:11:F6:8D:2D:C9:6A:75:80:00:6E:43:E1:C4:6A:2C:2E:2E:15:41:B0:1A:08:F4:6D:79:52:42') {
+        throw "Bundle certificate does not match Alpha's release key: $bundle"
+    }
 }
 Set-Location $passengerRoot
 node tool/repair_android_release.cjs $projectsRoot --verify-signatures

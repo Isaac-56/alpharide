@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:country_picker/country_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -26,6 +28,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   bool _agree = false;
   bool _loading = false;
+  bool _verificationWarmed = false;
 
   Country _selectedCountry = Country(
     phoneCode: '211',
@@ -261,6 +264,12 @@ class _LoginScreenState extends State<LoginScreen> {
                         // Phone number field
                         TextFormField(
                           controller: _phoneController,
+                          onChanged: (value) {
+                            if (value.isNotEmpty && !_verificationWarmed) {
+                              _verificationWarmed = true;
+                              unawaited(WhatsAppAuthService.warmAttestation());
+                            }
+                          },
                           keyboardType: TextInputType.phone,
                           textInputAction: TextInputAction.done,
                           cursorColor: textColor,
@@ -462,6 +471,7 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 }
+
 
 
 
