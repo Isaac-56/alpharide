@@ -50,6 +50,7 @@ class _OTPScreenState extends State<OTPScreen>
 
   String _otp = '';
   bool _verifying = false;
+  String? _deliveryError;
 
   @override
   void initState() {
@@ -107,11 +108,15 @@ class _OTPScreenState extends State<OTPScreen>
       ),
     );
 
-    _startTimer();
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _openKeyboard();
-    });
+    if (_verificationId.isEmpty) {
+      _secondsRemaining.value = 0;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _resendOTP();
+      });
+    } else {
+      _startTimer();
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openKeyboard());
+    }
   }
 
   @override
@@ -125,7 +130,7 @@ class _OTPScreenState extends State<OTPScreen>
   }
 
   void _openKeyboard() {
-    if (!mounted) return;
+    if (!mounted || _verificationId.isEmpty || _verifying) return;
 
     _focusNode.requestFocus();
 
@@ -201,7 +206,7 @@ class _OTPScreenState extends State<OTPScreen>
   }
 
   Future<void> _verifyOTP() async {
-    if (_verifying) return;
+    if (_verifying || _verificationId.isEmpty) return;
 
     FocusScope.of(context).unfocus();
 
@@ -291,7 +296,7 @@ class _OTPScreenState extends State<OTPScreen>
 
   Future<void> _resendOTP() async {
     if (_secondsRemaining.value != 0 || _verifying) return;
-    setState(() => _verifying = true);
+    setState(() { _verifying = true; _deliveryError = null; });
     try {
       final id = await WhatsAppAuthService()
           .requestCode(widget.phoneNumber, 'passenger');
@@ -303,11 +308,14 @@ class _OTPScreenState extends State<OTPScreen>
       });
       _startTimer();
     } on FirebaseAuthException catch (error) {
-      _showError(error.message ?? 'Unable to resend the WhatsApp code.');
+      if (mounted) setState(() => _deliveryError = error.message ?? 'Unable to send the WhatsApp code.');
     } catch (_) {
-      _showError('Unable to resend the WhatsApp code. Try again.');
+      if (mounted) setState(() => _deliveryError = 'Unable to send the WhatsApp code. Try again.');
     } finally {
-      if (mounted) setState(() => _verifying = false);
+      if (mounted) {
+        setState(() => _verifying = false);
+        if (_verificationId.isNotEmpty && _deliveryError == null) _openKeyboard();
+      }
     }
   }
 
@@ -398,7 +406,11 @@ class _OTPScreenState extends State<OTPScreen>
         return Column(
           children: [
             Text(
-              secondsRemaining == 0
+              _deliveryError != null
+                  ? _deliveryError!
+                  : _verificationId.isEmpty
+                  ? 'Requesting your WhatsApp code…'
+                  : secondsRemaining == 0
                   ? 'Didn’t receive the code?'
                   : 'Request a new code in '
                       '${_formatTimer(secondsRemaining)}',
@@ -422,7 +434,7 @@ class _OTPScreenState extends State<OTPScreen>
                 ),
               ),
               child: Text(
-                'Resend code',
+                _verificationId.isEmpty ? 'Retry sending code' : 'Resend code',
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w700,
@@ -442,7 +454,9 @@ class _OTPScreenState extends State<OTPScreen>
   Widget build(BuildContext context) {
     final bool keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
 
-    return Scaffold(
+    return PopScope(
+      canPop: !_verifying,
+      child: Scaffold(
       resizeToAvoidBottomInset: true,
       backgroundColor: Colors.white,
       body: SafeArea(
@@ -553,8 +567,8 @@ class _OTPScreenState extends State<OTPScreen>
                           letterSpacing: -0.1,
                         ),
                         children: [
-                          const TextSpan(
-                            text: 'Enter the six-digit code sent on WhatsApp to\n',
+                          TextSpan(
+                            text: _verificationId.isEmpty ? 'WhatsApp verification for\n' : 'Enter the six-digit code sent on WhatsApp to\n',
                           ),
                           TextSpan(
                             text: widget.phoneNumber,
@@ -579,7 +593,8 @@ class _OTPScreenState extends State<OTPScreen>
                         child: TextField(
                           controller: _controller,
                           focusNode: _focusNode,
-                          autofocus: true,
+                          autofocus: _verificationId.isNotEmpty,
+                          enabled: _verificationId.isNotEmpty && !_verifying,
                           showCursor: false,
                           enableInteractiveSelection: false,
                           keyboardType: TextInputType.number,
@@ -626,7 +641,7 @@ class _OTPScreenState extends State<OTPScreen>
                       width: double.infinity,
                       height: 56,
                       child: ElevatedButton(
-                        onPressed: _verifying ? null : _verifyOTP,
+                        onPressed: _verifying || _verificationId.isEmpty ? null : _verifyOTP,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: primaryColor,
                           foregroundColor: Colors.black,
@@ -667,6 +682,7 @@ class _OTPScreenState extends State<OTPScreen>
             );
           },
         ),
+      ),
       ),
     );
   }

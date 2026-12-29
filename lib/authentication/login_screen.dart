@@ -133,13 +133,8 @@ class _LoginScreenState extends State<LoginScreen> {
     _setLoading(true);
 
     try {
-      final verificationId = await WhatsAppAuthService()
-          .requestCode(phoneNumber, 'passenger');
-      if (!mounted) return;
-      _setLoading(false);
       await Navigator.pushNamed(context, '/otp', arguments: {
         'phone': phoneNumber,
-        'verificationId': verificationId,
       });
     } on FirebaseAuthException catch (error) {
       _setLoading(false);
@@ -147,8 +142,10 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (_) {
       _setLoading(false);
       _showMessage(
-        'Unable to start phone verification. Please try again.',
+        'Unable to open phone verification. Please try again.',
       );
+    } finally {
+      _setLoading(false);
     }
   }
 

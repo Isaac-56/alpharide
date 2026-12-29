@@ -37,6 +37,9 @@ const api = {
   commissionReport: call("adminGetCommissionReport"),
   commissionDetails: call("adminGetCommissionDetails"),
   creditWallet: call("adminCreditDriverWallet"),
+  topUps: call("adminListDriverTopUps"),
+  topUpProof: call("adminGetTopUpProof"),
+  rejectTopUp: call("adminRejectDriverTopUp"),
   walletStatus: call("adminSetDriverWalletStatus"),
   reviewStatus: call("adminSetDriverReviewStatus"),
   vehicleClass: call("adminSetDriverVehicleClass"),
@@ -497,10 +500,95 @@ function showRechargeReceipt(receipt) {
   el.receiptDialog.hidden = false;
 }
 
+const proofDialog = $("#top-up-proof-dialog");
+let activeTopUp = null;
+let proofSequence = 0;
+let proofReady = false;
+function closeTopUpProof() {
+  proofSequence++;
+  activeTopUp = null;
+  proofReady = false;
+  $("#top-up-proof-image").removeAttribute("src");
+  $("#top-up-proof-image").hidden = true;
+  if (proofDialog.open) proofDialog.close();
+}
+async function openTopUpProof(item) {
+  const sequence = ++proofSequence;
+  activeTopUp = item;
+  proofReady = false;
+  $("#top-up-proof-details").textContent = `${item.driverName || item.driverId} · ${money(item.amount)} SSP · ${item.paymentReference} · ${item.status}`;
+  $("#top-up-rejection-reason").value = "";
+  $("#top-up-proof-image").hidden = true;
+  $("#top-up-proof-status").textContent = "Loading payment proof…";
+  $("#top-up-approve").disabled = true;
+  $("#top-up-reject").disabled = item.status !== "pending";
+  if (!proofDialog.open) proofDialog.showModal();
+  try {
+    const { data } = await api.topUpProof({ requestId: item.requestId });
+    if (sequence !== proofSequence || !proofDialog.open) return;
+    if (!["image/jpeg", "image/png"].includes(data.contentType)) throw new Error("Unsupported receipt image.");
+    const image = $("#top-up-proof-image");
+    image.onload = () => {
+      if (sequence !== proofSequence || !proofDialog.open) return;
+      image.hidden = false; proofReady = true;
+      $("#top-up-proof-status").textContent = "Verify the payment against your office records.";
+      $("#top-up-approve").disabled = item.status !== "pending";
+    };
+    image.onerror = () => { if (sequence === proofSequence) $("#top-up-proof-status").textContent = "Payment image could not be displayed."; };
+    image.src = `data:${data.contentType};base64,${data.base64}`;
+  } catch (error) {
+    if (sequence === proofSequence) $("#top-up-proof-status").textContent = readableError(error);
+  }
+}
+async function loadTopUpRequests() {
+  const body = $("#top-up-requests");
+  try {
+    const { data } = await api.topUps({});
+    body.replaceChildren();
+    for (const item of data.requests || []) {
+      const row = cellRow([dateTime(item.createdAtMillis), item.driverName || item.driverId, `${money(item.amount)} SSP`,
+        item.paymentReference, item.status, ""]);
+      const button = document.createElement("button");
+      button.type = "button"; button.className = "text-button"; button.textContent = item.hasProof ? "View payment proof" : "Review";
+      button.addEventListener("click", () => openTopUpProof(item));
+      row.lastElementChild.append(button); body.append(row);
+    }
+    if (!body.children.length) { const row = cellRow(["No payment proof requests."]); row.firstElementChild.colSpan = 6; body.append(row); }
+  } catch (error) {
+    body.replaceChildren(cellRow([readableError(error)]));
+  }
+}
+$("#top-up-close").addEventListener("click", closeTopUpProof);
+proofDialog.addEventListener("close", () => { if (!proofDialog.open) closeTopUpProof(); });
+let reviewingTopUp = false;
+async function reviewTopUp(approved) {
+  const item = activeTopUp;
+  if (reviewingTopUp || !item || item.status !== "pending" || (approved && !proofReady)) return;
+  const reason = $("#top-up-rejection-reason").value.trim();
+  if (!approved && !reason) { $("#top-up-proof-status").textContent = "Enter a rejection reason."; return; }
+  reviewingTopUp = true;
+  $("#top-up-approve").disabled = true; $("#top-up-reject").disabled = true;
+  try {
+    if (approved) await api.creditWallet({ topUpRequestId: item.requestId });
+    else await api.rejectTopUp({ requestId: item.requestId, reason });
+    closeTopUpProof();
+    showToast(approved ? "Payment approved and wallet credited." : "Payment rejected.");
+    await Promise.all([loadRecharges(), loadDrivers(), loadOverview()]);
+  } catch (error) {
+    if (activeTopUp === item) {
+      $("#top-up-proof-status").textContent = readableError(error);
+      $("#top-up-approve").disabled = !proofReady; $("#top-up-reject").disabled = false;
+    }
+    await loadTopUpRequests();
+  } finally { reviewingTopUp = false; }
+}
+$("#top-up-approve").addEventListener("click", () => reviewTopUp(true));
+$("#top-up-reject").addEventListener("click", () => reviewTopUp(false));
+
 async function loadRecharges() {
   setBusy(el.refreshRecharges, true, "Refreshing…"); el.rechargesBody.replaceChildren();
   try {
-    const result = await api.recharges({ limit: 150 }); recharges = Array.isArray(result.data?.recharges) ? result.data.recharges : [];
+    const [result] = await Promise.all([api.recharges({ limit: 150 }), loadTopUpRequests()]); recharges = Array.isArray(result.data?.recharges) ? result.data.recharges : [];
     recharges.forEach((item) => { const row = cellRow([dateTime(item.createdAtMillis), `${item.driverName || item.driverId?.slice(0, 12) || "—"}\n${item.phoneNumber || ""}`, `+${money(item.amount)} SSP`, item.plateNumber || "—", item.reference || "—", ""] , { 2: "credit" }); const button = document.createElement("button"); button.type = "button"; button.className = "text-button"; button.textContent = "Download PDF"; button.addEventListener("click", () => downloadRechargePdf(item)); row.lastElementChild.append(button); el.rechargesBody.append(row); });
     if (!recharges.length) { const row = cellRow(["No recharges recorded yet."]); row.firstElementChild.colSpan = 6; el.rechargesBody.append(row); }
   } catch (error) { const row = cellRow([readableError(error)]); row.firstElementChild.colSpan = 6; el.rechargesBody.append(row); }

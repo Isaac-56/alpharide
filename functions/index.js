@@ -1247,6 +1247,12 @@ exports.cancelRide = onCall(
         // acceptance, and the callable can return as soon as this commits.
         const driverIds = new Set(offeredDriverIds);
         if (assignedDriverId) driverIds.add(assignedDriverId);
+        const reservationRefs = [...driverIds].filter(id => typeof id === "string" && id && !id.includes("/"))
+          .map(id => db.collection("driver_dispatch_reservations").doc(id));
+        const reservations = await Promise.all(reservationRefs.map(ref => transaction.get(ref)));
+        reservations.forEach((reservation, index) => {
+          if (reservation.get("rideId") === rideId) transaction.delete(reservationRefs[index]);
+        });
         for (const driverId of driverIds) {
           if (typeof driverId !== "string" || !driverId) continue;
           transaction.set(offerReference(driverId, rideId), {
@@ -1326,6 +1332,7 @@ exports.acceptRideOffer = onCall(
         .collection("active_driver_rides")
         .doc(driverId);
       const walletRef = db.collection("driver_wallets").doc(driverId);
+      const reservationRef = db.collection("driver_dispatch_reservations").doc(driverId);
 
       const preOffer = await offerRef.get();
       if (preOffer.exists && preOffer.get("status") === "accepted") {
@@ -1371,8 +1378,8 @@ exports.acceptRideOffer = onCall(
       await db.runTransaction(async (transaction) => {
         const account = await transaction.get(db.collection("account_roles").doc(driverId));
         if (account.get("deletionPending") === true) throw new HttpsError("failed-precondition", "This account is being deleted.");
-        const [offerSnapshot, rideSnapshot, profileSnapshot, activeDriverSnapshot, walletSnapshot] =
-          await Promise.all([offerRef, rideRef, profileRef, activeDriverRef, walletRef]
+        const [offerSnapshot, rideSnapshot, profileSnapshot, activeDriverSnapshot, walletSnapshot, reservationSnapshot] =
+          await Promise.all([offerRef, rideRef, profileRef, activeDriverRef, walletRef, reservationRef]
             .map((reference) => transaction.get(reference)));
         const passengerId = safeText(rideSnapshot.get("passengerId"));
         const passengerProfile = passengerId
@@ -1416,6 +1423,18 @@ exports.acceptRideOffer = onCall(
             "already-exists",
             "Another driver already accepted this ride.",
           );
+        }
+
+        if (!Array.isArray(rideSnapshot.get("offeredDriverIds")) ||
+            !rideSnapshot.get("offeredDriverIds").includes(driverId) ||
+            rideSnapshot.get("dispatchRound") !== offerSnapshot.get("dispatchRound") ||
+            (offerSnapshot.get("dispatchAlgorithmVersion") >= 5 && (
+              reservationSnapshot.get("rideId") !== rideId ||
+              reservationSnapshot.get("dispatchRound") !== offerSnapshot.get("dispatchRound") ||
+              !(reservationSnapshot.get("expiresAt") instanceof Timestamp) ||
+              reservationSnapshot.get("expiresAt").toMillis() <= Date.now()
+            ))) {
+          throw new HttpsError("failed-precondition", "This ride offer is no longer reserved for you.");
         }
 
         const requiredVehicleType = rideSnapshot.get("requiredVehicleType");
@@ -1494,6 +1513,7 @@ exports.acceptRideOffer = onCall(
               { status: 'expired', respondedAt: now }, { merge: true });
           }
         }
+        if (reservationSnapshot.get("rideId") === rideId) transaction.delete(reservationRef);
         transaction.set(activeDriverRef, {
           driverId,
           rideId,
@@ -1522,6 +1542,7 @@ exports.rejectRideOffer = onCall(
       const rideId = validateRideId(request.data?.rideId);
       const rideRef = db.collection("rides").doc(rideId);
       const offerRef = offerReference(driverId, rideId);
+      const reservationRef = db.collection("driver_dispatch_reservations").doc(driverId);
       let retryDispatch = false;
       let allDriverIds = [];
 
@@ -1529,6 +1550,7 @@ exports.rejectRideOffer = onCall(
         retryDispatch = false;
         const offerSnapshot = await transaction.get(offerRef);
         const rideSnapshot = await transaction.get(rideRef);
+        const reservation = await transaction.get(reservationRef);
         if (!offerSnapshot.exists) {
           throw new HttpsError(
             "not-found",
@@ -1584,6 +1606,10 @@ exports.rejectRideOffer = onCall(
           respondedAt: now,
         });
 
+        if (reservation.get("rideId") === rideId &&
+            reservation.get("dispatchRound") === offerSnapshot.get("dispatchRound")) {
+          transaction.delete(reservationRef);
+        }
         transaction.update(rideRef, {
           rejectedDriverIds: FieldValue.arrayUnion(driverId),
           driverLastRejectedAtMs: {

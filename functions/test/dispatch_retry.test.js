@@ -51,9 +51,7 @@ function harness(count = 1) {
       return run;
     },
   };
-  const engine = createDispatchEngine({
-    db, Timestamp, FieldValue: { serverTimestamp: () => Timestamp.fromMillis(now) },
-    realtimeDb: { ref: (path) => ({
+  const realtimeDb = { ref: (path) => ({
       orderByChild: () => ({ startAt: () => ({ endAt: () => ({ get: async () => {
         if (beforePresence) await beforePresence();
         return { exists: () => true, val: () => presence };
@@ -66,8 +64,11 @@ function harness(count = 1) {
       return { committed: true, snapshot: { val: () => next } };
     }, get: async () => {
       if (beforePresence) await beforePresence();
-      return { exists: () => true, val: () => presence };
-    } }) },
+      const data = path === "driver_locations" ? presence : presence[path.split("/").at(-1)];
+      return { exists: () => Boolean(data), val: () => data };
+    } }) };
+  const engine = createDispatchEngine({
+    db, Timestamp, FieldValue: { serverTimestamp: () => Timestamp.fromMillis(now) }, realtimeDb,
     sendPush: async (data) => sent.push(data), logger: { warn() {} }, clock: () => now,
   });
   const addDriver = (id, offset = 0) => {
@@ -78,20 +79,24 @@ function harness(count = 1) {
   for (let i = 0; i < count; i++) addDriver(`driver${i}`, i / 10000);
   const vm = require("node:vm");
   const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "../index.js"), "utf8");
-  const handlerSource = source.slice(source.indexOf("function assertOfferRound("), source.indexOf("exports.acceptRideOffer =")) +
-    source.slice(source.indexOf("exports.rejectRideOffer ="), source.indexOf("exports.expireRideOffers ="));
+  const handlerSource = source.slice(source.indexOf("function assertOfferRound("), source.indexOf("exports.expireRideOffers ="));
   const context = { exports: {}, REGION: "test", onCall: (_, handler) => handler,
     requireAuthenticatedUser: (request) => request.auth.uid, validateRideId: (id) => id,
     offerReference: (driverId, rideId) => ref(`driver_ride_offers/${driverId}/offers/${rideId}`),
-    db, Timestamp, Date: { now: () => now },
+    db, realtimeDb, Timestamp, Date: { now: () => now },
+    ...require("../dispatch_logic"), ...require("../wallet_logic"),
+    presenceAllowsAcceptance: input => require("../dispatch_logic").presenceAllowsAcceptance({ ...input, nowMs: now }),
+    PLATFORM_COMMISSION_BPS: 1000, safeText: value => typeof value === "string" ? value : "",
+    markDriverPresenceBusy: async () => {},
     FieldValue: { serverTimestamp: () => Timestamp.fromMillis(now), arrayUnion: (...values) => ({ arrayUnion: values }) },
     HttpsError: class extends Error { constructor(code, message) { super(message); this.code = code; } },
     callableError: (error) => error, dispatchRide: engine.dispatchRide, logger: { warn() {} },
   };
   vm.runInNewContext(handlerSource, context);
   return { docs, sent, presence, db, addDriver,
+    accept: (driverId, dispatchRound, rideId = "ride") => context.exports.acceptRideOffer({ auth: {uid: driverId}, data: {rideId, dispatchRound} }),
     reject: (driverId, dispatchRound) => context.exports.rejectRideOffer({ auth: { uid: driverId }, data: { rideId: "ride", dispatchRound } }),
-    dispatch: () => engine.dispatchRide({ rideId: "ride" }),
+    dispatch: (rideId = "ride") => engine.dispatchRide({ rideId }),
     advance: (ms) => { now += ms; for (const value of Object.values(presence)) value.updatedAt = now; },
     beforePresence: (fn) => { beforePresence = fn; },
     wroteBeforeRead: () => wroteBeforeRead,
@@ -187,21 +192,14 @@ test("one malformed wallet cannot block the rest of the nearby fleet", async () 
   assert.deepEqual(h.docs.get("rides/ride").offeredDriverIds, ["driver1"]);
 });
 
-test("an unanswered driver gets bounded retries after cooldown, not an endless notification loop", async () => {
+test("an unanswered driver is never offered the same ride again", async () => {
   const h = harness(1);
   await h.dispatch();
-  h.advance(30001);
-  assert.equal(await h.dispatch(), "requested");
+  for (let i = 0; i < 4; i++) {
+    h.advance(30001);
+    assert.equal(await h.dispatch(), "requested");
+  }
   assert.equal(h.sent.length, 1);
-  h.advance(30001);
-  assert.equal(await h.dispatch(), "offered");
-  assert.equal(h.sent.length, 2);
-  h.advance(60001);
-  assert.equal(await h.dispatch(), "offered");
-  assert.equal(h.sent.length, 3);
-  h.advance(30001);
-  assert.equal(await h.dispatch(), "requested");
-  assert.equal(h.sent.length, 3);
 });
 
 test("a driver becoming busy during verification is skipped at publication", async () => {
@@ -314,21 +312,17 @@ test("unseen drivers are reached before recycling the nearest timed-out drivers"
   assert.equal(h.sent[2].dispatchRound, h.docs.get("rides/ride").dispatchRound);
 });
 
-test("decline closes the first offer, advances immediately and allows retries after cooldown", async () => {
+test("decline closes the offer, advances immediately and permanently excludes the rejected driver", async () => {
   const h = harness(2);
   await h.dispatch();
   await h.reject("driver0", 1);
   assert.equal(h.docs.get("driver_ride_offers/driver0/offers/ride").status, "rejected");
   assert.equal(h.docs.get("driver_ride_offers/driver1/offers/ride").status, "pending");
-  assert.equal(h.docs.get("rides/ride").status, "offered");
-  assert.equal(h.docs.get("rides/ride").driverLastRejectedAtMs.driver0, 100000);
-  h.advance(30001);
-  await h.dispatch();
-  assert.equal(h.docs.get("rides/ride").status, "requested");
-  h.advance(30001);
-  await h.dispatch();
-  assert.ok(h.docs.get("rides/ride").offeredDriverIds.includes("driver0"));
-  assert.equal(h.docs.get("driver_ride_offers/driver0/offers/ride").status, "pending");
+  assert.equal(h.docs.has("driver_dispatch_reservations/driver0"), false);
+  h.advance(65001);
+  assert.equal(await h.dispatch(), "requested");
+  assert.equal(h.sent.length, 2);
+  assert.equal(h.docs.get("driver_ride_offers/driver0/offers/ride").status, "rejected");
   assert.equal(h.wroteBeforeRead(), false);
 });
 
@@ -340,13 +334,13 @@ test("last rejection immediately continues search to the next eligible driver", 
   assert.equal(h.sent.length, 2);
 });
 
-test("delayed decline from an older offer cannot dismiss the renewed round", async () => {
-  const h = harness(1);
+test("delayed decline from an older offer cannot dismiss a later driver's offer", async () => {
+  const h = harness(2);
   await h.dispatch();
-  h.advance(60001);
+  h.advance(30001);
   await h.dispatch();
-  await assert.rejects(h.reject("driver0", 1), /offer has refreshed/);
-  assert.equal(h.docs.get("driver_ride_offers/driver0/offers/ride").status, "pending");
+  await h.reject("driver0", 1);
+  assert.equal(h.docs.get("driver_ride_offers/driver1/offers/ride").status, "pending");
   assert.equal(h.docs.get("rides/ride").driverLastRejectedAtMs, undefined);
 });
 
@@ -358,19 +352,16 @@ test("declining an expired offer does not turn a timeout into an explicit reject
   assert.equal(h.docs.get("rides/ride").driverLastRejectedAtMs, undefined);
 });
 
-test("rejection cooldown starts at decline time, not the earlier offer time", async () => {
+test("a rejected driver stays excluded despite long elapsed time", async () => {
   const h = harness(1);
   await h.dispatch();
-  h.advance(25000);
   await h.reject("driver0", 1);
-  h.advance(35001);
+  h.advance(120000);
   assert.equal(await h.dispatch(), "requested");
-  h.advance(25001);
-  assert.equal(await h.dispatch(), "offered");
+  assert.equal(h.sent.length, 1);
 });
 
-
-test("dispatch expands from 2km to 5km and 8km, then cycles through exhausted drivers", async () => {
+test("dispatch expands from 2km to 5km and 8km, then waits without repeating exhausted drivers", async () => {
   const h = harness(0);
   h.addDriver("near", 0.005);
   h.addDriver("middle", 0.035);
@@ -388,10 +379,76 @@ test("dispatch expands from 2km to 5km and 8km, then cycles through exhausted dr
   assert.equal(h.docs.get("rides/ride").status, "requested");
   h.advance(60001);
   await h.dispatch();
-  assert.deepEqual(h.docs.get("rides/ride").offeredDriverIds, ["near"]);
-  assert.equal(h.docs.get("rides/ride").driverOfferCounts.near, 2);
+  assert.deepEqual(h.docs.get("rides/ride").offeredDriverIds, []);
+  assert.equal(h.docs.get("rides/ride").driverOfferCounts.near, 1);
   h.docs.get("rides/ride").status = "accepted";
   h.advance(60001);
   await h.dispatch();
-  assert.equal(h.sent.length, 4);
+  assert.equal(h.sent.length, 3);
+});
+
+test("two simultaneous rides cannot reserve the same driver", async () => {
+  const h = harness(2);
+  h.docs.set("rides/second", { ...h.docs.get("rides/ride"), passengerId: "second-passenger" });
+  await Promise.all([h.dispatch(), h.dispatch("second")]);
+  assert.equal(h.sent.length, 2);
+  assert.notEqual(h.sent[0].candidates[0].driverId, h.sent[1].candidates[0].driverId);
+  assert.equal(h.docs.get("driver_dispatch_reservations/driver0").rideId, h.sent[0].rideId);
+});
+
+test("first driver accepts and reservation becomes a durable active assignment", async () => {
+  const h = harness(2);
+  await h.dispatch();
+  await h.accept("driver0", 1);
+  assert.equal(h.docs.get("rides/ride").status, "accepted");
+  assert.equal(h.docs.get("active_driver_rides/driver0").rideId, "ride");
+  assert.equal(h.docs.has("driver_dispatch_reservations/driver0"), false);
+  h.advance(60000);
+  assert.equal(await h.dispatch(), "accepted");
+  assert.equal(h.sent.length, 1);
+});
+test("reject or timeout advances to the second driver; the first cannot accept late", async () => {
+  for (const reject of [true, false]) {
+    const h = harness(2);
+    await h.dispatch();
+    if (reject) await h.reject("driver0", 1);
+    else { h.advance(30001); await h.dispatch(); }
+    await assert.rejects(h.accept("driver0", 1));
+    await h.accept("driver1", 2);
+    assert.equal(h.docs.get("rides/ride").driverId, "driver1");
+  }
+});
+test("offline and busy drivers cannot accept; reconnect does not duplicate an offer", async () => {
+  const h = harness(2);
+  await h.dispatch();
+  h.presence.driver0.isOnline = false;
+  await assert.rejects(h.accept("driver0", 1), /online connection/);
+  h.presence.driver0.isOnline = true;
+  h.docs.set("active_driver_rides/driver0", { rideId: "busy" });
+  await assert.rejects(h.accept("driver0", 1), /Finish your active ride/);
+  h.advance(30001);
+  await h.dispatch();
+  h.docs.delete("active_driver_rides/driver0");
+  await assert.rejects(h.accept("driver0", 1));
+  await h.accept("driver1", 2);
+  assert.equal(h.sent.length, 2);
+});
+test("two drivers cannot accept a ride concurrently, even with a stale pending offer", async () => {
+  const h = harness(2);
+  await h.dispatch();
+  const offer = h.docs.get("driver_ride_offers/driver0/offers/ride");
+  h.docs.set("driver_ride_offers/driver1/offers/ride", {...offer, driverId:"driver1"});
+  const results = await Promise.allSettled([h.accept("driver0", 1), h.accept("driver1", 1)]);
+  assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+  assert.equal(h.docs.get("rides/ride").driverId, "driver0");
+});
+test("when every driver rejects, no repeated push occurs and the ride expires", async () => {
+  const h = harness(2);
+  await h.dispatch();
+  await h.reject("driver0", 1);
+  await h.reject("driver1", 2);
+  h.advance(SEARCH_WINDOW_MS);
+  assert.equal(await h.dispatch(), "expired");
+  assert.equal(h.sent.length, 2);
+  assert.equal(h.docs.has("active_passenger_rides/passenger"), false);
 });

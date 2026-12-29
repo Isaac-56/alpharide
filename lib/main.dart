@@ -71,7 +71,7 @@ class MyApp extends StatelessWidget {
                 return MaterialPageRoute<void>(
                   builder: (_) => OTPScreen(
                     phoneNumber: arguments['phone'] as String,
-                    verificationId: arguments['verificationId'] as String,
+                    verificationId: arguments['verificationId'] as String? ?? '',
                   ),
                 );
 
@@ -257,4 +257,5 @@ class _SessionCheckingScreen extends StatelessWidget {
     );
   }
 }
+
 

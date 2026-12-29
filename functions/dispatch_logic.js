@@ -14,7 +14,7 @@ const MAX_DRIVER_OFFERS = 1;
 const SEARCH_WINDOW_MS = 300000;
 const DISPATCH_RADIUS_STEPS = [2000, 5000, 8000, DISPATCH_RADIUS_METERS];
 const OFFER_WINDOW_MS = 30 * 1000;
-const DISPATCH_ALGORITHM_VERSION = 4;
+const DISPATCH_ALGORITHM_VERSION = 5;
 
 function normalizeVehicleType(value) {
   return normalizeVehicleClass(value);
