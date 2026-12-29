@@ -8,7 +8,8 @@ const PROJECT = 'alpha-ride-29708';
 const USER_COLLECTIONS = new Set(['users', 'drivers', 'driver_wallets', 'driver_photo_checks',
   'driver_ride_offers', 'driver_ride_summaries', 'user_sessions', 'driver_sessions',
   'driver_push_tokens', 'passenger_push_tokens', 'active_driver_rides', 'active_passenger_rides',
-  'passenger_route_quotes', 'passenger_places_limits', 'route_preview_limits']);
+  'passenger_route_quotes', 'passenger_places_limits', 'route_preview_limits',
+  'driver_dispatch_reservations', 'driver_top_up_requests', 'driver_top_up_proof_keys']);
 const ACTIVITY_COLLECTIONS = new Set(['rides', 'ride_receipts', 'call_center_bookings',
   'customer_service_audit', 'notification_deliveries', 'passenger_push_token_owners',
   'identity_registry', 'whatsapp_auth_challenges', 'security_request_limits', 'app_feedback']);
@@ -223,3 +224,4 @@ async function executeReset({ plan, db, auth, bucket, realtime, audit, gate, res
 }
 module.exports = { PROJECT, USER_COLLECTIONS, ACTIVITY_COLLECTIONS, protectedKeys, shouldRemoveRoot, validatePlan, digest, executeReset };
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
+

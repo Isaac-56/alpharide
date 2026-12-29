@@ -37,6 +37,7 @@ class RideService {
     required double destinationLongitude,
     required String rideOptionId,
     required String paymentMethod,
+    String? requestId,
   }) async {
     try {
       final HttpsCallable callable = _functions.httpsCallable('createRide',
@@ -55,6 +56,7 @@ class RideService {
           },
           'rideOptionId': rideOptionId,
           'paymentMethod': paymentMethod,
+          if (requestId != null) 'requestId': requestId,
         },
       );
 

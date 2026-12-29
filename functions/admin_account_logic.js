@@ -4,7 +4,7 @@ const { randomUUID } = require("node:crypto");
 const { hashPhoneNumber, normalizePhoneNumber } = require("./account_role_logic");
 const TERMINAL = new Set(["completed", "cancelled", "expired", "no_driver_found"]);
 const PRIVATE_COLLECTIONS = ["passenger_route_quotes", "passenger_places_limits", "driver_photo_checks", "driver_ride_offers", "user_sessions",
-  "driver_sessions", "driver_push_tokens", "passenger_push_tokens", "active_driver_rides", "active_passenger_rides"];
+  "driver_sessions", "driver_push_tokens", "passenger_push_tokens", "active_driver_rides", "active_passenger_rides", "driver_dispatch_reservations"];
 
 function createAdminAccountDeleter({ db, auth, storage, realtimeDb, HttpsError, now = () => new Date() }) {
   const fail = (code, message) => { throw new HttpsError(code, message); };
@@ -123,6 +123,15 @@ function createAdminAccountDeleter({ db, auth, storage, realtimeDb, HttpsError, 
       await bucket.deleteFiles({ prefix: `users/${uid}/` });
       if (role === "passenger" && deleteLegacyPhoto) await bucket.file(`user_photos/${phone}.jpg`).delete({ ignoreNotFound: true });
       for (const collection of PRIVATE_COLLECTIONS) await db.recursiveDelete(db.collection(collection).doc(uid));
+      // Remove private payment proof metadata after its Storage object is
+      // deleted; retain anonymous duplicate-payment fences and the ledger.
+      for (const collection of ["driver_top_up_requests", "driver_top_up_proof_keys"]) {
+        const proofs = await db.collection(collection).where("driverId", "==", uid).get();
+        for (const proof of proofs.docs) await db.runTransaction(async tx => {
+          const current = await tx.get(proof.ref);
+          if (current.data()?.driverId === uid) tx.set(proof.ref, { status: "account_deleted", retiredAt: now() });
+        });
+      }
       // Retain the profile roots until the final atomic commit. An interrupted
       // deletion remains visible in the admin list and can be retried there.
       const roots = [db.collection("users").doc(uid), db.collection("drivers").doc(uid)];
@@ -172,5 +181,6 @@ function createAdminAccountDeleter({ db, auth, storage, realtimeDb, HttpsError, 
   };
 }
 module.exports = { createAdminAccountDeleter };
+
 
 

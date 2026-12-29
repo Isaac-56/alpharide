@@ -14,6 +14,7 @@ const { logger } = require("firebase-functions");
 const { defineSecret } = require("firebase-functions/params");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onDocumentWritten } = require("firebase-functions/v2/firestore");
+const { onValueWritten } = require("firebase-functions/v2/database");
 const { onTaskDispatched } = require("firebase-functions/v2/tasks");
 const { getFunctions } = require("firebase-admin/functions");
 const { createDispatchQueue } = require("./dispatch_queue");
@@ -37,6 +38,7 @@ const {
 } = require("./accounting_logic");
 const {
   CURRENCY_CODE,
+  bookingDocumentId, sameBookingInput,
   calculateFare,
   farePolicyFor,
   isCancellableBeforePickup,
@@ -408,7 +410,7 @@ exports.unregisterDriverPushToken = onCall(
   },
 );
 
-const { dispatchRide } = createDispatchEngine({
+const { dispatchRide, releaseOfflineOffer } = createDispatchEngine({
   db, realtimeDb, Timestamp, FieldValue,
   sendPush: sendRideOfferPushNotifications, logger,
 });
@@ -425,6 +427,15 @@ const dispatchQueue = createDispatchQueue({
 exports.scheduleRideDispatch = onDocumentWritten(
   { document: "rides/{rideId}", region: REGION, retry: true },
   dispatchQueue.onRideWritten,
+);
+
+exports.releaseOfflineDriverOffer = onValueWritten(
+  { ref: "/driver_locations/{driverId}/isOnline", instance: "alpha-ride-29708-default-rtdb",
+    region: DISPATCH_QUEUE_REGION, retry: true },
+  async event => {
+    if (event.data.before.val() !== true || event.data.after.val() === true) return;
+    await releaseOfflineOffer(event.params.driverId);
+  },
 );
 
 exports.processRideDispatch = onTaskDispatched(
@@ -1073,6 +1084,21 @@ exports.createRide = onCall(
         throw new HttpsError("permission-denied", "Complete passenger registration before requesting a ride.");
       }
       const input = validateCreateRideInput(request.data);
+      const bookingId = bookingDocumentId(passengerId, request.data?.requestId);
+      const rideRef = bookingId ? db.collection("rides").doc(bookingId) : db.collection("rides").doc();
+      const existingResult = snapshot => {
+        const data = snapshot.data();
+        if (!sameBookingInput(data, input, passengerId) || !ACTIVE_RIDE_STATUSES.has(data.status)) {
+          throw new HttpsError("failed-precondition", "This booking attempt has already ended or changed. Start a new request.");
+        }
+        return { rideId: snapshot.id, status: data.status, estimatedFare: data.estimatedFare,
+          currencyCode: data.currencyCode, routeDistanceMeters: data.routeDistanceMeters,
+          routeDurationSeconds: data.routeDurationSeconds };
+      };
+      if (bookingId) {
+        const existing = await rideRef.get();
+        if (existing.exists) return existingResult(existing);
+      }
       const customerPhone = typeof request.auth?.token?.phone_number === "string"
         ? request.auth.token.phone_number.trim()
         : "";
@@ -1096,14 +1122,17 @@ exports.createRide = onCall(
       });
       const waitingPolicy = waitingPolicyFor(input.rideOptionId, farePolicy);
 
-      const rideRef = db.collection("rides").doc();
       const activeRideRef = db
         .collection("active_passenger_rides")
         .doc(passengerId);
 
-      await db.runTransaction(async (transaction) => {
+      const duplicateResult = await db.runTransaction(async (transaction) => {
         const account = await transaction.get(db.collection("account_roles").doc(passengerId));
         if (account.get("deletionPending") === true) throw new HttpsError("failed-precondition", "This account is being deleted.");
+        if (bookingId) {
+          const existing = await transaction.get(rideRef);
+          if (existing.exists) return existingResult(existing);
+        }
         const activeSnapshot = await transaction.get(activeRideRef);
         if (activeSnapshot.exists) {
           const activeRideId = activeSnapshot.get("rideId");
@@ -1174,6 +1203,7 @@ exports.createRide = onCall(
         });
       });
 
+      if (duplicateResult) return duplicateResult;
       // The rides write triggers scheduleRideDispatch, which persists a task.
       // Do not make the passenger wait for fleet lookup and push delivery.
       const status = "requested";
@@ -1425,7 +1455,11 @@ exports.acceptRideOffer = onCall(
           );
         }
 
-        if (!Array.isArray(rideSnapshot.get("offeredDriverIds")) ||
+        if ((reservationSnapshot.get("rideId") &&
+             reservationSnapshot.get("rideId") !== rideId &&
+             reservationSnapshot.get("expiresAt") instanceof Timestamp &&
+             reservationSnapshot.get("expiresAt").toMillis() > Date.now()) ||
+            !Array.isArray(rideSnapshot.get("offeredDriverIds")) ||
             !rideSnapshot.get("offeredDriverIds").includes(driverId) ||
             rideSnapshot.get("dispatchRound") !== offerSnapshot.get("dispatchRound") ||
             (offerSnapshot.get("dispatchAlgorithmVersion") >= 5 && (

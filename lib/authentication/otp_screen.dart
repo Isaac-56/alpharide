@@ -11,11 +11,13 @@ import '../services/session_service.dart';
 class OTPScreen extends StatefulWidget {
   final String phoneNumber;
   final String verificationId;
+  final Future<String> Function(String)? requestCode;
 
   const OTPScreen({
     super.key,
     required this.phoneNumber,
     required this.verificationId,
+    this.requestCode,
   });
 
   @override
@@ -24,7 +26,7 @@ class OTPScreen extends StatefulWidget {
 
 class _OTPScreenState extends State<OTPScreen>
     with SingleTickerProviderStateMixin {
-  final FirebaseAuth _auth = FirebaseAuth.instance;
+  late final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirestoreService _firestore = FirestoreService();
 
   final TextEditingController _controller = TextEditingController();
@@ -298,8 +300,8 @@ class _OTPScreenState extends State<OTPScreen>
     if (_secondsRemaining.value != 0 || _verifying) return;
     setState(() { _verifying = true; _deliveryError = null; });
     try {
-      final id = await WhatsAppAuthService()
-          .requestCode(widget.phoneNumber, 'passenger');
+      final id = await (widget.requestCode?.call(widget.phoneNumber) ??
+          WhatsAppAuthService().requestCode(widget.phoneNumber, 'passenger'));
       if (!mounted) return;
       setState(() {
         _verificationId = id;

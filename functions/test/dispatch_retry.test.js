@@ -97,6 +97,7 @@ function harness(count = 1) {
     accept: (driverId, dispatchRound, rideId = "ride") => context.exports.acceptRideOffer({ auth: {uid: driverId}, data: {rideId, dispatchRound} }),
     reject: (driverId, dispatchRound) => context.exports.rejectRideOffer({ auth: { uid: driverId }, data: { rideId: "ride", dispatchRound } }),
     dispatch: (rideId = "ride") => engine.dispatchRide({ rideId }),
+    releaseOffline: driverId => engine.releaseOfflineOffer(driverId),
     advance: (ms) => { now += ms; for (const value of Object.values(presence)) value.updatedAt = now; },
     beforePresence: (fn) => { beforePresence = fn; },
     wroteBeforeRead: () => wroteBeforeRead,
@@ -451,4 +452,17 @@ test("when every driver rejects, no repeated push occurs and the ride expires", 
   assert.equal(await h.dispatch(), "expired");
   assert.equal(h.sent.length, 2);
   assert.equal(h.docs.has("active_passenger_rides/passenger"), false);
+});
+
+test("an offline event releases the reserved offer and immediately makes the next dispatch due", async () => {
+  const h = harness(2);
+  await h.dispatch();
+  h.presence.driver0.isOnline = false;
+  assert.equal(await h.releaseOffline("driver0"), true);
+  assert.equal(h.docs.get("driver_ride_offers/driver0/offers/ride").expiryReason, "driver_offline");
+  assert.equal(h.docs.has("driver_dispatch_reservations/driver0"), false);
+  assert.equal(await h.dispatch(), "offered");
+  assert.deepEqual(h.docs.get("rides/ride").offeredDriverIds, ["driver1"]);
+  h.presence.driver1.isOnline = true;
+  assert.equal(await h.releaseOffline("driver1"), false);
 });

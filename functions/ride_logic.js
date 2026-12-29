@@ -261,7 +261,24 @@ function isCancellableBeforePickup(status) {
   ]).has(status);
 }
 
+function bookingDocumentId(passengerId, requestId) {
+  if (requestId == null) return null;
+  if (typeof requestId !== "string" || !/^[a-f0-9]{32}$/.test(requestId)) {
+    throw new TypeError("Invalid booking request ID.");
+  }
+  return require("node:crypto").createHash("sha256").update(JSON.stringify([passengerId, requestId])).digest("hex");
+}
+
+function sameBookingInput(ride, input, passengerId) {
+  const samePoint = (a, b) => Boolean(a && b && a.latitude === b.latitude &&
+    a.longitude === b.longitude && a.address === b.address);
+  return ride?.passengerId === passengerId && ride.rideOptionId === input.rideOptionId &&
+    ride.paymentMethod === input.paymentMethod && samePoint(ride.pickup, input.pickup) &&
+    samePoint(ride.destination, input.destination);
+}
+
 module.exports = {
+  bookingDocumentId, sameBookingInput,
   CURRENCY_CODE,
   FARES,
   FARE_ROUNDING,
@@ -282,3 +299,4 @@ module.exports = {
   validatePoint,
   waitingPolicyFor,
 };
+

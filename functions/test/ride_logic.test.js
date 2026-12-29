@@ -171,3 +171,16 @@ test("cancellation reasons are validated and normalized", () => {
     /between 1 and 120 characters/,
   );
 });
+
+
+test("booking attempt IDs are stable, scoped to one passenger and reject malformed IDs", () => {
+  const { bookingDocumentId, sameBookingInput } = require("../ride_logic");
+  const id = "0123456789abcdef0123456789abcdef";
+  assert.equal(bookingDocumentId("p1", id), bookingDocumentId("p1", id));
+  assert.notEqual(bookingDocumentId("p1", id), bookingDocumentId("p2", id));
+  assert.throws(() => bookingDocumentId("p1", "bad"));
+  const input = { pickup: {address:"A",latitude:1,longitude:2}, destination:{address:"B",latitude:2,longitude:3}, rideOptionId:"standard",paymentMethod:"cash" };
+  assert.equal(sameBookingInput({...input, passengerId:"p1"}, input,"p1"),true);
+  assert.equal(sameBookingInput({...input, passengerId:"p2"}, input,"p1"),false);
+  assert.equal(sameBookingInput({...input, passengerId:"p1",rideOptionId:"boda"},input,"p1"),false);
+});

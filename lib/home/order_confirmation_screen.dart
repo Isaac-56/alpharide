@@ -50,6 +50,9 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
   late List<LatLng> _routePoints;
   bool _isRouteLoading = false;
   bool _isSubmittingRide = false;
+  final String _bookingRequestId = List.generate(
+    16, (_) => math.Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
   String? _routeError;
 
   bool get _isLiveBooking {
@@ -232,6 +235,7 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
         destinationLongitude: widget.destinationLocation.longitude,
         rideOptionId: widget.ride.id,
         paymentMethod: widget.paymentMethod.name,
+        requestId: _bookingRequestId,
       );
 
       if (!mounted) return;
