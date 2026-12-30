@@ -124,8 +124,13 @@ function validatePoint(raw, fieldName) {
     );
   }
 
+  const placeId = raw.placeId;
+  if (placeId != null && (typeof placeId !== "string" || !/^[A-Za-z0-9_-]{1,255}$/.test(placeId))) {
+    throw new RangeError(`${fieldName}.placeId is invalid`);
+  }
   return Object.freeze({
     address,
+    ...(placeId ? { placeId } : {}),
     latitude: validateCoordinate(
       raw.latitude,
       -90,

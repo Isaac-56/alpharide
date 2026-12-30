@@ -55,11 +55,10 @@ async function syncDriverPresenceRide(driverId, rideId, completed, completionPoi
   await reference.transaction((current) => {
     if (!current || typeof current !== "object") return;
     if (current.activeRideId !== rideId) return;
-    const next = { ...current, updatedAt: Date.now(), lastUpdated: Date.now() };
-    if (completionPoint) {
-      next.latitude = completionPoint.latitude;
-      next.longitude = completionPoint.longitude;
-    }
+    const next = { ...current };
+    // Driver GPS service owns live coordinates. A delayed completion retry
+    // must never overwrite a newer position or refresh stale presence.
+
     delete next.activeRideId;
     return next;
   });
@@ -1048,6 +1047,9 @@ exports.releaseFinishedDriverPresence = onDocumentDeleted(
   async (event) => {
     const rideId = event.data?.get("rideId");
     if (typeof rideId !== "string" || !rideId) return;
+    const ride = await db.collection("rides").doc(rideId).get();
+    if (!ride.exists || ride.get("driverId") !== event.params.driverId ||
+        !["completed", "cancelled", "expired"].includes(ride.get("status"))) return;
     await syncDriverPresenceRide(event.params.driverId, rideId, true);
   },
 );

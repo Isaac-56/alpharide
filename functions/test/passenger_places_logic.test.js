@@ -20,7 +20,7 @@ function harness() {
     return response || { ok: true, json: async () => url.includes(":autocomplete") ? {
       suggestions: [{ placePrediction: { placeId: "ChIJtestplace", text: { text: "Juba Market, South Sudan" },
         structuredFormat: { mainText: { text: "Juba Market" }, secondaryText: { text: "South Sudan" } } } }],
-    } : { id: "ChIJtestplace", formattedAddress: "Juba, South Sudan", location: { latitude: 4.85, longitude: 31.57 } } };
+    } : { id: "ChIJtestplace", formattedAddress: "Juba, South Sudan", addressComponents: [{ types: ["country"], shortText: "SS" }], location: { latitude: 4.85, longitude: 31.57 } } };
   };
   return { records, calls, logs, api: createPassengerPlaces({ db, HttpsError, apiKey: () => secret, fetchImpl, clock: () => time, logger: { warn: (...args) => logs.push(args) } }),
     advance: value => { time += value; }, respond: value => { response = value; } };
@@ -36,6 +36,9 @@ test("search and details keep the key on the server and preserve location and bi
   const body = JSON.parse(h.calls[0].options.body);
   assert.deepEqual(body.locationBias.circle.center, { latitude: 4.85, longitude: 31.57 });
   assert.equal(body.locationBias.circle.radius, 50000);
+  assert.deepEqual(body.includedRegionCodes, ["ss"]);
+  assert.equal(place.countryCode, "SS");
+  assert.match(h.calls[1].options.headers["X-Goog-FieldMask"], /addressComponents/);
   assert.equal(new URL(h.calls[1].url).searchParams.get("sessionToken"), body.sessionToken);
   assert.notEqual(body.sessionToken, search.data.sessionToken);
   assert.equal(JSON.stringify({ result, place }).includes(secret), false);
@@ -131,4 +134,23 @@ test("passenger autocomplete accepts the first letter while preserving authoriza
   const result = await h.api.search({ ...search, data: { ...search.data, query: " b " } });
   assert.equal(JSON.parse(h.calls[0].options.body).input, "b");
   assert.equal(result.results.length, 1);
+});
+
+
+test("selected foreign or unverified places are rejected even with valid coordinates", async () => {
+  for (const country of ["ET", "KE", "UG", null]) {
+    const h = harness();
+    h.respond({ ok: true, json: async () => ({
+      formattedAddress: "Location", location: { latitude: 4.85, longitude: 31.57 },
+      addressComponents: country ? [{ types: ["country"], shortText: country }] : [],
+    }) });
+    await assert.rejects(h.api.details(details), { code: "invalid-argument" });
+  }
+});
+test("one- and two-letter and foreign queries still use a strict country filter", async () => {
+  for (const query of ["J", "Ju", "Jub", "Nairobi", "Addis Ababa", "Kampala"]) {
+    const h = harness();
+    await h.api.search({ ...search, data: { ...search.data, query } });
+    assert.deepEqual(JSON.parse(h.calls[0].options.body).includedRegionCodes, ["ss"]);
+  }
 });

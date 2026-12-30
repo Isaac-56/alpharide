@@ -1,6 +1,7 @@
 "use strict";
 
 const { randomUUID } = require("node:crypto");
+const { releaseTerminalDriverLock } = require("./driver_availability_recovery");
 const {
   DISPATCH_ALGORITHM_VERSION, DISPATCH_RADIUS_METERS, MAX_DRIVER_OFFERS, OFFER_WINDOW_MS, SEARCH_WINDOW_MS, DISPATCH_RADIUS_STEPS,
   selectPresenceCandidates, profileAllowsDispatch, presenceAllowsAcceptance, presenceIsWithinPickupRadius,
@@ -77,31 +78,8 @@ function createDispatchEngine({ db, realtimeDb, Timestamp, FieldValue, sendPush,
         pickup: ride.pickup, requiredVehicleType: ride.requiredVehicleType,
         nowMs: clock(), limit: Number.MAX_SAFE_INTEGER, excludedDriverIds: [...excluded] });
       async function releaseTerminalLock(driverId, initialLock) {
-        const currentPresence = presenceMap[driverId];
-        const previousRideId = currentPresence?.activeRideId || initialLock.get("rideId");
-        if (!previousRideId) return !initialLock.exists;
-        if (typeof previousRideId !== "string" || previousRideId.includes("/")) return false;
-        const previousRideRef = db.collection("rides").doc(previousRideId);
-        const lockRef = db.collection("active_driver_rides").doc(driverId);
-        const released = await db.runTransaction(async (tx) => {
-          const previousRide = await tx.get(previousRideRef);
-          const lock = await tx.get(lockRef);
-          if (!previousRide.exists || previousRide.get("driverId") !== driverId ||
-              !["completed", "cancelled", "expired"].includes(previousRide.get("status")) ||
-              (lock.exists && lock.get("rideId") !== previousRideId)) return false;
-          if (lock.exists) tx.delete(lockRef);
-          return true;
-        });
-        if (!released) return false;
-        const result = await realtimeDb.ref(`driver_locations/${driverId}`).transaction((current) => {
-          if (!current || current.activeRideId !== previousRideId) return;
-          const next = { ...current };
-          delete next.activeRideId;
-          return next;
-        });
-        // Use the committed value: a newer trip/session may have replaced it.
-        if (result.committed) presenceMap[driverId] = result.snapshot.val();
-        return true;
+        return releaseTerminalDriverLock({ db, realtimeDb, driverId,
+          presence: presenceMap[driverId], initialLock });
       }
       // Rank the compatible fleet by distance, with a deterministic tie-break.
       const candidates = nearby.sort((a, b) =>

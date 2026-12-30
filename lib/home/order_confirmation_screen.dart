@@ -16,6 +16,8 @@ import 'services/directions_service.dart';
 class OrderConfirmationScreen extends StatefulWidget {
   final String pickupAddress;
   final String destinationAddress;
+  final String? pickupPlaceId;
+  final String? destinationPlaceId;
   final LatLng pickupLocation;
   final LatLng destinationLocation;
   final List<LatLng> initialRoutePoints;
@@ -26,6 +28,8 @@ class OrderConfirmationScreen extends StatefulWidget {
     super.key,
     required this.pickupAddress,
     required this.destinationAddress,
+    this.pickupPlaceId,
+    this.destinationPlaceId,
     required this.pickupLocation,
     required this.destinationLocation,
     this.initialRoutePoints = const <LatLng>[],
@@ -228,6 +232,8 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
     try {
       final RideCreationResult result = await _rideService.createRide(
         pickupAddress: widget.pickupAddress,
+        pickupPlaceId: widget.pickupPlaceId,
+        destinationPlaceId: widget.destinationPlaceId,
         pickupLatitude: widget.pickupLocation.latitude,
         pickupLongitude: widget.pickupLocation.longitude,
         destinationAddress: widget.destinationAddress,

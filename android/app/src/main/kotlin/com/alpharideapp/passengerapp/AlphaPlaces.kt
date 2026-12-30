@@ -16,6 +16,7 @@ import io.flutter.plugin.common.MethodChannel
 
 /** Android-restricted SDK key only. Server Routes credentials stay on Firebase. */
 class AlphaPlaces(private val context: Context, messenger: BinaryMessenger) {
+    private val client by lazy { Places.createClient(context) }
     private var searchCancellation: CancellationTokenSource? = null
     private val sessions = linkedMapOf<String, AutocompleteSessionToken>()
     init {
@@ -32,7 +33,6 @@ class AlphaPlaces(private val context: Context, messenger: BinaryMessenger) {
                         ?: throw IllegalStateException("Missing Android Places key")
                     Places.initializeWithNewPlacesApiEnabled(context, key)
                 }
-                val client = Places.createClient(context)
                 val id = call.argument<String>("sessionToken") ?: throw IllegalArgumentException()
                 val token = sessions.getOrPut(id) { AutocompleteSessionToken.newInstance() }
                 if (sessions.size > 16) sessions.remove(sessions.keys.first())
@@ -50,6 +50,7 @@ class AlphaPlaces(private val context: Context, messenger: BinaryMessenger) {
                         .setCancellationToken(cancellation.token)
                         .setQuery(call.argument<String>("query") ?: "")
                         .setSessionToken(token)
+                        .setCountries(listOf("SS"))
                         .setLocationBias(RectangularBounds.newInstance(
                             LatLng((lat - 0.45).coerceIn(-90.0, 90.0), (lng - 0.45).coerceIn(-180.0, 180.0)),
                             LatLng((lat + 0.45).coerceIn(-90.0, 90.0), (lng + 0.45).coerceIn(-180.0, 180.0))))
@@ -64,15 +65,24 @@ class AlphaPlaces(private val context: Context, messenger: BinaryMessenger) {
                         result.error("places-cancelled", "Search replaced by newer input.", null)
                     }
                 } else {
+                    searchCancellation?.cancel()
                     val placeId = call.argument<String>("placeId") ?: throw IllegalArgumentException()
                     val request = FetchPlaceRequest.builder(placeId,
-                        listOf(Place.Field.LOCATION, Place.Field.FORMATTED_ADDRESS))
+                        listOf(Place.Field.LOCATION, Place.Field.FORMATTED_ADDRESS, Place.Field.ADDRESS_COMPONENTS))
                         .setSessionToken(token).build()
                     client.fetchPlace(request).addOnSuccessListener { response ->
                         sessions.remove(id)
                         val point = response.place.location
-                        result.success(mapOf("latitude" to point?.latitude, "longitude" to point?.longitude,
-                            "address" to response.place.formattedAddress))
+                        val countries = response.place.addressComponents?.asList()
+                            ?.filter { it.types.contains("country") }
+                            ?.map { it.shortName?.uppercase() }.orEmpty()
+                        if (countries.isEmpty() || countries.any { it != "SS" } ||
+                            point == null || !point.latitude.isFinite() || !point.longitude.isFinite()) {
+                            result.error("outside-service-country", "Choose a verified location in South Sudan.", null)
+                        } else {
+                            result.success(mapOf("latitude" to point.latitude, "longitude" to point.longitude,
+                                "address" to response.place.formattedAddress, "countryCode" to "SS"))
+                        }
                     }.addOnFailureListener(failure)
                 }
             } catch (error: Exception) {
@@ -81,3 +91,4 @@ class AlphaPlaces(private val context: Context, messenger: BinaryMessenger) {
         }
     }
 }
+

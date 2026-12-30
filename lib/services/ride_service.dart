@@ -38,6 +38,8 @@ class RideService {
     required String rideOptionId,
     required String paymentMethod,
     String? requestId,
+    String? pickupPlaceId,
+    String? destinationPlaceId,
   }) async {
     try {
       final HttpsCallable callable = _functions.httpsCallable('createRide',
@@ -46,11 +48,13 @@ class RideService {
         <String, dynamic>{
           'pickup': <String, dynamic>{
             'address': pickupAddress,
+            if (pickupPlaceId != null) 'placeId': pickupPlaceId,
             'latitude': pickupLatitude,
             'longitude': pickupLongitude,
           },
           'destination': <String, dynamic>{
             'address': destinationAddress,
+            if (destinationPlaceId != null) 'placeId': destinationPlaceId,
             'latitude': destinationLatitude,
             'longitude': destinationLongitude,
           },

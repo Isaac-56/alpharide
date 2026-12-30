@@ -17,7 +17,7 @@ void main() {
         calls.add(call);
         return call.method == 'passengerSearchPlaces'
           ? {'results': [{'placeId': 'id', 'primaryText': 'Airport'}]}
-          : {'latitude': 4.86, 'longitude': 31.6, 'address': 'Juba Airport'};
+          : {'latitude': 4.86, 'longitude': 31.6, 'address': 'Juba Airport', 'countryCode': 'SS'};
       });
     try {
       final service = PlacesService();
@@ -68,6 +68,7 @@ void main() {
           'latitude': 4.86,
           'longitude': 31.57,
           'address': 'Juba, South Sudan',
+          'countryCode': 'SS',
         };
       },
     );
@@ -87,7 +88,7 @@ void main() {
     expect(calls[2].$2['sessionToken'], isNot(calls[0].$2['sessionToken']));
   });
 
-  test('empty input never invokes a function and failed details keep the session for retry', () async {
+  test('empty input never invokes a function and failed details start a new session for retry', () async {
     int requests = 0;
     final List<String> sessions = <String>[];
     final PlacesService service = PlacesService(
@@ -99,6 +100,7 @@ void main() {
           'latitude': 4.86,
           'longitude': 31.57,
           'address': 'Juba',
+          'countryCode': 'SS',
         };
       },
     );
@@ -109,7 +111,7 @@ void main() {
       throwsStateError,
     );
     await service.getPlaceDetails('ChIJtestplace');
-    expect(sessions[0], sessions[1]);
+    expect(sessions[0], isNot(sessions[1]));
   });
 
   test(
@@ -121,6 +123,7 @@ void main() {
               'latitude': 999,
               'longitude': 31,
               'address': 'invalid',
+              'countryCode': 'SS',
             },
       );
       await expectLater(
@@ -139,6 +142,15 @@ void main() {
     await expectLater(service.searchPlaces('b', 4.85, 31.57),
         throwsA(same(error)));
     expect(attempts, 1);
+  });
+
+  test('foreign or missing country details cannot become a selected point', () async {
+    for (final code in ['ET', 'KE', 'UG', null]) {
+      final service = PlacesService(invoke: (_, __) async => {
+        'latitude': 4.86, 'longitude': 31.57, 'address': 'Place', 'countryCode': code,
+      });
+      await expectLater(service.getPlaceDetails('id'), throwsFormatException);
+    }
   });
 
   test('first letter requests suggestions', () async {
@@ -182,5 +194,6 @@ void main() {
     },
   );
 }
+
 
 

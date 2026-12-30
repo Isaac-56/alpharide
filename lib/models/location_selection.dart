@@ -4,6 +4,7 @@ class LocationSelection {
   final String address;
   final String name;
   final bool isCurrentLocation;
+  final String? placeId;
 
   const LocationSelection({
     required this.latitude,
@@ -11,6 +12,7 @@ class LocationSelection {
     required this.address,
     required this.name,
     this.isCurrentLocation = false,
+    this.placeId,
   });
 
   String get displayName {
@@ -40,3 +42,4 @@ class LocationSelection {
     return RegExp(r'^[-+\d\s.,]+$').hasMatch(value);
   }
 }
+

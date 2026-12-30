@@ -83,6 +83,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   LatLng? _currentLocation;
   LatLng? _pickupLocation;
   LatLng? _destinationLocation;
+  LocationSelection? _pickupSelection;
+  LocationSelection? _destinationSelection;
+  bool _validatingPickup = false;
+  LatLng? _verifiedCurrentCountryLocation;
 
   String pickupAddress = 'Detecting current location...';
   String _currentAddress = 'My location';
@@ -139,6 +143,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _routeRequestId++; // Ignore any response belonging to the old journey.
     setState(() {
       _pickupManuallySelected = false;
+      _pickupSelection = null;
+      _destinationSelection = null;
       if (!isRecentPickupPosition(_lastProcessedPosition)) {
         _currentLocation = null;
         _markers.clear();
@@ -414,6 +420,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (places.isEmpty) return;
 
       final Placemark place = places.first;
+      _verifiedCurrentCountryLocation = place.isoCountryCode?.toUpperCase() == 'SS' ? currentLocation : null;
 
       final List<String> addressParts = <String?>[
         place.name,
@@ -536,6 +543,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (isPickup) {
         _pickupManuallySelected = !result.isCurrentLocation;
         _pickupLocation = selectedLocation;
+        _pickupSelection = result;
         pickupAddress = result.displayName;
 
         _markers.removeWhere(
@@ -558,6 +566,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
       } else {
         _destinationLocation = selectedLocation;
+        _destinationSelection = result;
 
         destinationAddress = result.displayName;
 
@@ -870,14 +879,43 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
 
+    if (_validatingPickup) return;
+    if (_verifiedCurrentCountryLocation != pickupLocation &&
+        (_pickupSelection?.latitude != pickupLocation.latitude ||
+         _pickupSelection?.longitude != pickupLocation.longitude)) {
+      _validatingPickup = true;
+      try {
+        final places = await placemarkFromCoordinates(pickupLocation.latitude, pickupLocation.longitude)
+            .timeout(const Duration(seconds: 5));
+        if (places.isEmpty || places.first.isoCountryCode?.toUpperCase() != 'SS') {
+          throw const FormatException('Unverified pickup');
+        }
+      } catch (_) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Choose a verified pickup in South Sudan.')));
+        return;
+      } finally {
+        _validatingPickup = false;
+      }
+    }
     if (!mounted) return;
 
     await Navigator.push<void>(
       context,
       MaterialPageRoute<void>(
         builder: (_) => OrderConfirmationScreen(
-          pickupAddress: pickupAddress,
-          destinationAddress: destinationAddress,
+          pickupAddress: _pickupSelection?.address.isNotEmpty == true &&
+                  _pickupSelection?.latitude == pickupLocation.latitude &&
+                  _pickupSelection?.longitude == pickupLocation.longitude
+              ? _pickupSelection!.address : pickupAddress,
+          destinationAddress: _destinationSelection?.address.isNotEmpty == true &&
+                  _destinationSelection?.latitude == destinationLocation.latitude &&
+                  _destinationSelection?.longitude == destinationLocation.longitude
+              ? _destinationSelection!.address : destinationAddress,
+          pickupPlaceId: _pickupSelection?.latitude == pickupLocation.latitude &&
+              _pickupSelection?.longitude == pickupLocation.longitude ? _pickupSelection?.placeId : null,
+          destinationPlaceId: _destinationSelection?.latitude == destinationLocation.latitude &&
+              _destinationSelection?.longitude == destinationLocation.longitude ? _destinationSelection?.placeId : null,
           pickupLocation: pickupLocation,
           destinationLocation: destinationLocation,
           initialRoutePoints: _routePoints,

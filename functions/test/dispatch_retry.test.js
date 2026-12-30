@@ -72,7 +72,7 @@ function harness(count = 1) {
     sendPush: async (data) => sent.push(data), logger: { warn() {} }, clock: () => now,
   });
   const addDriver = (id, offset = 0) => {
-    presence[id] = { driverId: id, isOnline: true, updatedAt: now, vehicleType: "Boda", latitude: 4.85 + offset, longitude: 31.6 };
+    presence[id] = { driverId: id, isOnline: true, updatedAt: now, gpsUpdatedAt: now, vehicleType: "Boda", latitude: 4.85 + offset, longitude: 31.6 };
     docs.set(`drivers/${id}`, { reviewStatus: "approved", registration: { vehicleType: "Boda" } });
     docs.set(`driver_wallets/${id}`, { balance: 10000 });
   };
@@ -98,7 +98,7 @@ function harness(count = 1) {
     reject: (driverId, dispatchRound) => context.exports.rejectRideOffer({ auth: { uid: driverId }, data: { rideId: "ride", dispatchRound } }),
     dispatch: (rideId = "ride") => engine.dispatchRide({ rideId }),
     releaseOffline: driverId => engine.releaseOfflineOffer(driverId),
-    advance: (ms) => { now += ms; for (const value of Object.values(presence)) value.updatedAt = now; },
+    advance: (ms) => { now += ms; for (const value of Object.values(presence)) { value.updatedAt = now; value.gpsUpdatedAt = now; } },
     beforePresence: (fn) => { beforePresence = fn; },
     wroteBeforeRead: () => wroteBeforeRead,
     reads: () => reads,
@@ -465,4 +465,21 @@ test("an offline event releases the reserved offer and immediately makes the nex
   assert.deepEqual(h.docs.get("rides/ride").offeredDriverIds, ["driver1"]);
   h.presence.driver1.isOnline = true;
   assert.equal(await h.releaseOffline("driver1"), false);
+});
+
+test("after a completed trip, the same driver can receive and accept the next passenger request", async () => {
+  const h = harness(1);
+  const nextRide = { ...h.docs.get("rides/ride"), passengerId: "p2" };
+  await h.dispatch();
+  await h.accept("driver0", 1);
+  // Reproduce a successfully committed completion with delayed RTDB cleanup.
+  h.docs.get("rides/ride").status = "completed";
+  h.presence.driver0.activeRideId = "ride";
+  h.docs.set("rides/second", nextRide);
+  h.docs.set("active_passenger_rides/p2", { rideId: "second" });
+  assert.equal(await h.dispatch("second"), "offered");
+  assert.deepEqual(h.docs.get("rides/second").offeredDriverIds, ["driver0"]);
+  await h.accept("driver0", 1, "second");
+  assert.equal(h.docs.get("active_driver_rides/driver0").rideId, "second");
+  assert.equal(h.docs.get("rides/second").status, "accepted");
 });

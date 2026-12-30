@@ -8,7 +8,7 @@ import 'package:passengerapp/home/map_location_picker.dart';
 import 'package:passengerapp/models/location_selection.dart';
 
 void main() {
-  testWidgets('a stationary pin can be confirmed while its address is pending', (tester) async {
+  testWidgets('a stationary pin waits for country validation before confirmation', (tester) async {
     final pending = Completer<List<Placemark>>();
     late GoogleMap map;
     LocationSelection? selected;
@@ -34,13 +34,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(tester.widget<ElevatedButton>(find.byType(ElevatedButton)).onPressed, isNotNull);
     await tester.tap(find.text('Confirm destination'));
+    await tester.pump();
+    expect(selected, isNull);
+    pending.complete(<Placemark>[Placemark(name: 'Verified address', isoCountryCode: 'SS')]);
     await tester.pumpAndSettle();
     expect(selected?.latitude, 4.86);
     expect(selected?.longitude, 31.58);
-    expect(selected?.address, 'Pinned location');
-    pending.complete(<Placemark>[Placemark(name: 'Late address')]);
-    await tester.pump();
-    expect(selected?.address, 'Pinned location');
+    expect(selected?.address, 'Verified address');
     expect(tester.takeException(), isNull);
   });
 
@@ -59,11 +59,12 @@ void main() {
     map.onCameraMove!(const CameraPosition(target: LatLng(4.87, 31.59), zoom: 17));
     map.onCameraIdle!();
     await tester.pump(const Duration(milliseconds: 350));
-    current.complete(<Placemark>[Placemark(name: 'New pin')]);
+    current.complete(<Placemark>[Placemark(name: 'New pin', isoCountryCode: 'SS')]);
     await tester.pump();
-    old.complete(<Placemark>[Placemark(name: 'Old pin')]);
+    old.complete(<Placemark>[Placemark(name: 'Old pin', isoCountryCode: 'SS')]);
     await tester.pumpAndSettle();
     expect(find.text('New pin'), findsOneWidget);
     expect(find.text('Old pin'), findsNothing);
   });
 }
+

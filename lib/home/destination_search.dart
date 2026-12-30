@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:geocoding/geocoding.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../account/account_ui.dart';
@@ -71,7 +72,7 @@ class _DestinationSearchState extends State<DestinationSearch> {
 
     final String query = value.trim();
     final int requestId = ++_searchRequestId;
-    final cached = _placesService.cachedSearch(query, widget.latitude, widget.longitude);
+    final cached = _placesService.cachedSearch(query, widget.currentLatitude, widget.currentLongitude);
 
     setState(() {
       _errorMessage = null;
@@ -92,8 +93,12 @@ class _DestinationSearchState extends State<DestinationSearch> {
 
     if (query.isEmpty || cached != null) return;
 
+    if (query.length == 1) {
+      unawaited(_search(query, requestId));
+      return;
+    }
     _searchDebounce = Timer(
-      const Duration(milliseconds: 120),
+      const Duration(milliseconds: 100),
       () => _search(query, requestId),
     );
   }
@@ -126,8 +131,8 @@ class _DestinationSearchState extends State<DestinationSearch> {
     try {
       final List<PredictionModel> results = await _placesService.searchPlaces(
         query,
-        widget.latitude,
-        widget.longitude,
+        widget.currentLatitude,
+        widget.currentLongitude,
       );
 
       if (!mounted ||
@@ -200,6 +205,7 @@ class _DestinationSearchState extends State<DestinationSearch> {
           longitude: longitude,
           address: address.isEmpty ? prediction.secondaryText : address,
           name: placeName.isEmpty ? prediction.mainText : placeName,
+          placeId: prediction.placeId,
         ),
       );
     } catch (error) {
@@ -266,8 +272,25 @@ class _DestinationSearchState extends State<DestinationSearch> {
     });
   }
 
-  void _useCurrentLocation() {
+  Future<void> _useCurrentLocation() async {
     if (_isOpeningMap || _isResolvingPlace) return;
+    _searchDebounce?.cancel();
+    _searchRequestId++;
+    setState(() { _isOpeningMap = true; _isSearching = false; _errorMessage = null; });
+    try {
+      final places = await placemarkFromCoordinates(widget.currentLatitude, widget.currentLongitude)
+          .timeout(const Duration(seconds: 5));
+      if (!mounted) return;
+      if (places.isEmpty || places.first.isoCountryCode?.toUpperCase() != 'SS') {
+        throw const FormatException('Choose a verified location in South Sudan.');
+      }
+    } catch (_) {
+      if (mounted) setState(() {
+        _isOpeningMap = false;
+        _errorMessage = 'Could not verify your current location in South Sudan. Choose a search result or map point.';
+      });
+      return;
+    }
 
     final String currentAddress = widget.currentAddress.trim();
 
@@ -853,5 +876,6 @@ class _SearchResultTile extends StatelessWidget {
     );
   }
 }
+
 
 

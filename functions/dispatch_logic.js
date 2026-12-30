@@ -130,6 +130,13 @@ function haversineDistanceMeters(first, second) {
   return earthRadiusMeters * c;
 }
 
+function freshDriverGps(presence, nowMs = Date.now()) {
+  // A heartbeat is not proof of a current GPS fix. Older APKs must update.
+  const fix = presence?.gpsUpdatedAt;
+  const age = nowMs - fix;
+  return Number.isFinite(fix) && age >= -5000 && age <= PRESENCE_FRESH_MS;
+}
+
 function presenceAllowsAcceptance({
   presence,
   driverId,
@@ -149,7 +156,7 @@ function presenceAllowsAcceptance({
   if (!Number.isFinite(updatedAt)) return false;
   const ageMs = nowMs - updatedAt;
   // RTDB and Functions clocks can differ slightly; reject substantial future dates.
-  if (ageMs < -5000 || ageMs > PRESENCE_FRESH_MS) return false;
+  if (ageMs < -5000 || ageMs > PRESENCE_FRESH_MS || !freshDriverGps(presence, nowMs)) return false;
 
   const storedDriverId =
     typeof presence.driverId === "string" ? presence.driverId.trim() : "";
@@ -361,6 +368,7 @@ module.exports = {
   OFFER_WINDOW_MS,
   PRESENCE_CANDIDATE_SCAN_LIMIT,
   PRESENCE_FRESH_MS,
+  freshDriverGps,
   approvedDriverPhotoStoragePath,
   buildDriverPublicSummary,
   haversineDistanceMeters,

@@ -40,6 +40,9 @@
         "vehicleClass": {
           ".validate": "newData.isString() && (newData.val() === 'standard' || newData.val() === 'boda' || newData.val() === 'rickshaw' || newData.val() === 'comfort' || newData.val() === 'premium')"
         },
+        "gpsUpdatedAt": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= now + 5000"
+        },
         "lastUpdated": {
           ".validate": "newData.isNumber() && newData.val() <= now + 30000 && newData.val() >= now - 120000"
         },
@@ -57,3 +60,4 @@
     }
   }
 }
+

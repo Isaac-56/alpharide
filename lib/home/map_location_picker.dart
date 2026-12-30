@@ -40,11 +40,14 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
 
   late LatLng _selectedLocation;
   late String _selectedAddress;
+  LatLng? _verifiedCountryPoint;
+  final _addressLookups = <LatLng, Future<List<Placemark>>>{};
 
   bool _isCameraMoving = false;
   bool _isResolvingAddress = false;
   bool _isLocatingUser = false;
   bool _isConfirming = false;
+  bool _verifyingCountry = false;
 
   int _addressRequestId = 0;
   bool _userInteractedWithMap = false;
@@ -54,7 +57,7 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
       (!_initialLocationPending || _userInteractedWithMap) &&
       !_isCameraMoving &&
       !_isLocatingUser &&
-      !_isConfirming;
+      !_isConfirming && !_verifyingCountry;
 
   @override
   void initState() {
@@ -72,13 +75,9 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
       unawaited(_applyInitialLocation(widget.initialLocationFuture!));
     }
 
-    if (initialAddress.isEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _resolveAddress(_selectedLocation);
-        }
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_resolveAddress(_selectedLocation));
+    });
   }
 
   Future<void> _applyInitialLocation(Future<LatLng> pending) async {
@@ -152,11 +151,11 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
     });
 
     try {
-      final List<Placemark> places = await
+      final List<Placemark> places = await _addressLookups.putIfAbsent(location, () =>
           (widget.addressResolver ?? placemarkFromCoordinates)(
-        location.latitude,
-        location.longitude,
-      ).timeout(const Duration(seconds: 4));
+            location.latitude, location.longitude,
+          ).timeout(const Duration(seconds: 4))
+            .whenComplete(() { _addressLookups.remove(location); }));
 
       if (!mounted || _isConfirming || requestId != _addressRequestId) {
         return;
@@ -167,6 +166,7 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
 
       setState(() {
         _selectedAddress = address;
+        _verifiedCountryPoint = places.isNotEmpty && places.first.isoCountryCode?.toUpperCase() == 'SS' ? location : null;
         _isResolvingAddress = false;
       });
     } catch (error) {
@@ -180,6 +180,7 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
 
       setState(() {
         _selectedAddress = 'Pinned location';
+        _verifiedCountryPoint = null;
         _isResolvingAddress = false;
       });
     }
@@ -396,12 +397,23 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
     }
   }
 
-  void _confirmLocation() {
+  Future<void> _confirmLocation() async {
     if (!_canConfirm) return;
     _addressDebounce?.cancel();
+    final point = _selectedLocation;
+    if (_verifiedCountryPoint != point) {
+      setState(() => _verifyingCountry = true);
+      await _resolveAddress(point);
+      if (!mounted) return;
+      setState(() => _verifyingCountry = false);
+      if (_selectedLocation != point || _isConfirming) return;
+    }
+    if (_verifiedCountryPoint != point) {
+      _showMessage('Choose a verified map point in South Sudan.', isError: true);
+      return;
+    }
     _addressRequestId++;
-    // Coordinates are authoritative. A slow address label must not block a ride.
-    final String address = _isResolvingAddress ? 'Pinned location' : _selectedAddress;
+    final String address = _selectedAddress;
 
     setState(() {
       _isConfirming = true;
@@ -738,4 +750,5 @@ class _MapLocationPickerState extends State<MapLocationPicker> {
     );
   }
 }
+
 

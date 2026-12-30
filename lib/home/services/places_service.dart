@@ -45,10 +45,12 @@ class PlacesService {
   }
 
   static String errorMessage(Object error) {
+    if (error is FormatException && error.message == 'Choose a verified location in South Sudan.') return error.message;
     if (error is TimeoutException) {
       return 'Location search took too long. Retry or choose a point on the map.';
     }
     if (error is PlatformException) {
+      if (error.code == 'outside-service-country') return 'Choose a verified location in South Sudan.';
       return 'Location search is unavailable. Retry or choose a point on the map. '
           'Support code: ${error.code}.';
     }
@@ -58,6 +60,8 @@ class PlacesService {
           return 'Your session has expired. Sign in again to search.';
         case 'permission-denied':
           return 'Your passenger account could not be verified. Please contact Alpha support.';
+        case 'invalid-argument':
+          return 'Choose a verified location in South Sudan.';
         case 'not-found':
         case 'failed-precondition':
           return 'Location search needs an Alpha service update. You can still choose a point on the map.';
@@ -105,15 +109,18 @@ class PlacesService {
     if (input.trim().isEmpty) return <PredictionModel>[];
     final cached = cachedSearch(input, latitude, longitude);
     if (cached != null) return cached;
-    final key = _searchKey(input, latitude, longitude);
+    final session = _session();
+    final key = '$session:${_searchKey(input, latitude, longitude)}';
     final pending = _pendingSearches[key];
     if (pending != null) return pending;
     final request = _searchRemote(input, latitude, longitude);
     _pendingSearches[key] = request;
     try {
       final results = List<PredictionModel>.unmodifiable(await request);
-      if (_searchCache.length >= 30) _searchCache.remove(_searchCache.keys.first);
-      _searchCache[key] = (at: DateTime.now(), results: results);
+      if (_sessionToken == session) {
+        if (_searchCache.length >= 30) _searchCache.remove(_searchCache.keys.first);
+        _searchCache[_searchKey(input, latitude, longitude)] = (at: DateTime.now(), results: results);
+      }
       return results;
     } finally {
       _pendingSearches.remove(key);
@@ -159,12 +166,23 @@ class PlacesService {
 
   Future<Map<String, dynamic>> getPlaceDetails(String placeId) async {
     final String session = _session();
-    final Object? response = await _call('passengerGetPlace', <String, dynamic>{
-      'placeId': placeId,
-      'sessionToken': session,
-    });
+    final Object? response;
+    try {
+      response = await _call('passengerGetPlace', <String, dynamic>{
+        'placeId': placeId,
+        'sessionToken': session,
+      });
+    } finally {
+      if (_sessionToken == session) {
+        _sessionToken = null;
+        _searchCache.clear();
+      }
+    }
     if (response is! Map) {
       throw const FormatException('The selected location could not be loaded.');
+    }
+    if (response['countryCode'] != 'SS') {
+      throw const FormatException('Choose a verified location in South Sudan.');
     }
     final num? latitude = response['latitude'] is num
         ? response['latitude'] as num
@@ -184,18 +202,16 @@ class PlacesService {
         'The selected place has no valid map location.',
       );
     }
-    if (_sessionToken == session) {
-      _sessionToken = null;
-      _searchCache.clear();
-    }
     return <String, dynamic>{
       'latitude': latitude.toDouble(),
       'longitude': longitude.toDouble(),
       'address': response['address']?.toString() ?? '',
       // DestinationSearch preserves the selected prediction's main text.
       'name': '',
+      'placeId': placeId,
     };
   }
 }
+
 
 
