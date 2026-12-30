@@ -77,9 +77,9 @@ function createDispatchEngine({ db, realtimeDb, Timestamp, FieldValue, sendPush,
       const nearby = selectPresenceCandidates({ presenceMap: availableView,
         pickup: ride.pickup, requiredVehicleType: ride.requiredVehicleType,
         nowMs: clock(), limit: Number.MAX_SAFE_INTEGER, excludedDriverIds: [...excluded] });
-      async function releaseTerminalLock(driverId, initialLock) {
+      async function releaseTerminalLock(driverId, initialLock, initialReservation) {
         return releaseTerminalDriverLock({ db, realtimeDb, driverId,
-          presence: presenceMap[driverId], initialLock });
+          presence: presenceMap[driverId], initialLock, initialReservation: (millis(initialReservation?.get("expiresAt")) ?? 0) > clock() ? initialReservation : null });
       }
       // Rank the compatible fleet by distance, with a deterministic tie-break.
       const candidates = nearby.sort((a, b) =>
@@ -99,11 +99,12 @@ function createDispatchEngine({ db, realtimeDb, Timestamp, FieldValue, sendPush,
         ]);
         const snapshots = await db.getAll(...refs);
         const available = await Promise.all(chunk.map((candidate, index) =>
-          releaseTerminalLock(candidate.driverId, snapshots[index * 4 + 1])));
+          releaseTerminalLock(candidate.driverId, snapshots[index * 4 + 1], snapshots[index * 4 + 3])));
         for (const [index, candidate] of chunk.entries()) {
           scanned++;
           const [profile, , wallet, reservation] = snapshots.slice(index * 4, index * 4 + 4);
-          if ((millis(reservation.get("expiresAt")) ?? 0) > clock()) {
+          if ((millis(reservation.get("expiresAt")) ?? 0) > clock() &&
+              (millis((await reservationRef(candidate.driverId).get()).get("expiresAt")) ?? 0) > clock()) {
             exclusionCounts.busy++;
             continue;
           }

@@ -5,26 +5,32 @@ function millis(value) { return typeof value?.toMillis === "function" ? value.to
 
 // Both map previews and dispatch consult the same authoritative Firestore ride.
 // A delayed cleanup may only remove the exact terminal ride pointer it observed.
-async function releaseTerminalDriverLock({ db, realtimeDb, driverId, presence, initialLock }) {
+async function releaseTerminalDriverLock({ db, realtimeDb, driverId, presence, initialLock, initialReservation }) {
   const lockId = initialLock.get("rideId");
   const presenceId = presence?.activeRideId;
-  const rideIds = [...new Set([lockId, presenceId].filter(Boolean))];
+  const reservationRideId = initialReservation?.get("rideId");
+  const rideIds = [...new Set([lockId, presenceId, reservationRideId].filter(Boolean))];
   if (!rideIds.length) return !initialLock.exists;
   if (rideIds.some(id => typeof id !== "string" || id.includes("/"))) return false;
   const lockRef = db.collection("active_driver_rides").doc(driverId);
+  const reservationRef = db.collection("driver_dispatch_reservations").doc(driverId);
   const released = await db.runTransaction(async tx => {
-    const lock = await tx.get(lockRef);
+    const [lock, reservation] = await Promise.all([tx.get(lockRef), tx.get(reservationRef)]);
     if (lock.exists && !rideIds.includes(lock.get("rideId"))) return false;
     const rides = await Promise.all(rideIds.map(id => tx.get(db.collection("rides").doc(id))));
-    if (rides.some(ride => !ride.exists || ride.get("driverId") !== driverId ||
-        !TERMINAL.has(ride.get("status")))) return false;
+    if (rides.some((ride, index) => !ride.exists || !TERMINAL.has(ride.get("status")) ||
+        ((rideIds[index] === lockId || rideIds[index] === presenceId) && ride.get("driverId") !== driverId))) return false;
     if (lock.exists) tx.delete(lockRef);
+    if (reservation.exists && rideIds.includes(reservation.get("rideId"))) tx.delete(reservationRef);
     return true;
   });
   if (!released) return false;
   if (presenceId) {
     await realtimeDb.ref(`driver_locations/${driverId}`).transaction(current => {
-      if (!current || current.activeRideId !== presenceId) return;
+      // RTDB can call with null before loading the server record. Returning
+      // null performs a compare-and-set and retries against the actual value.
+      if (current == null) return null;
+      if (current.activeRideId !== presenceId) return;
       const next = { ...current };
       delete next.activeRideId;
       return next;
@@ -55,7 +61,8 @@ async function restoreFinishedDriverAvailability({ db, realtimeDb, driverId, rid
   });
   if (!released) return false;
   await realtimeDb.ref(`driver_locations/${driverId}`).transaction(current => {
-    if (!current || typeof current !== "object" || (current.driverId && current.driverId !== driverId) ||
+    if (current == null) return null;
+    if (typeof current !== "object" || (current.driverId && current.driverId !== driverId) ||
         (current.activeRideId && current.activeRideId !== rideId)) return;
     const next = { ...current };
     const hadPointer = next.activeRideId === rideId;

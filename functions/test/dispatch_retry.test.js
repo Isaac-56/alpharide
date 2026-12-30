@@ -16,6 +16,7 @@ function harness(count = 1) {
   const presence = {};
   const sent = [];
   let beforePresence;
+  let coldTransactions = false;
   let tail = Promise.resolve();
   let wroteBeforeRead = false;
   let reads = 0;
@@ -58,6 +59,9 @@ function harness(count = 1) {
       } }; return query; } }) }),
       transaction: async (callback) => {
       const id = path.split("/").at(-1);
+      // Firebase invokes the first transaction callback with an empty cache;
+      // an abort never contacts the server, but a null CAS retries on mismatch.
+      if (coldTransactions && callback(null) === undefined) return { committed: false };
       const next = callback(presence[id]);
       if (next === undefined) return { committed: false };
       presence[id] = next;
@@ -103,6 +107,7 @@ function harness(count = 1) {
     beforePresence: (fn) => { beforePresence = fn; },
     wroteBeforeRead: () => wroteBeforeRead,
     reads: () => reads,
+    coldTransactions: () => { coldTransactions = true; },
   };
 }
 
@@ -485,8 +490,9 @@ test("after a completed trip, the same driver can receive and accept the next pa
   assert.equal(h.docs.get("rides/second").status, "accepted");
 });
 
-test("three consecutive cash rides across two passengers restore stale GPS without toggling online", async () => {
+test("three consecutive cash rides across two passengers restore stale GPS with cold RTDB transactions", async () => {
   const h = harness(1);
+  h.coldTransactions();
   const first = "first_ride";
   const base = { ...h.docs.get("rides/ride") };
   h.docs.delete("rides/ride");
@@ -525,6 +531,11 @@ test("three consecutive cash rides across two passengers restore stale GPS witho
   const sessionId = h.presence.driver0.presenceId;
   // Plenty of wallet credit: a zero balance is a legitimate exclusion.
   h.docs.set("driver_wallets/driver0", { balance: 1000000 });
+  h.docs.set("driver_push_tokens/driver0", { token: "test-token-at-least-twenty-characters" });
+  const pushes = [];
+  const deliver = rideId => require("../driver_offer_push").deliverDriverOffer({
+    db: h.db, messaging: { send: async message => pushes.push(message) }, driverId: "driver0", rideId, round: 1, clock: h.now,
+  });
   for (const [i, passengerId] of ["passenger", "passengerB", "passengerB"].entries()) {
     const rideId = i === 0 ? first : `next_ride_${i}`;
     const pickup = i % 2 ? base.destination : base.pickup;
@@ -534,7 +545,11 @@ test("three consecutive cash rides across two passengers restore stale GPS witho
     h.docs.set(`active_passenger_rides/${passengerId}`, { rideId });
     assert.equal((await nearby(passengerId, pickup)).drivers.length, 1);
     assert.equal(await h.dispatch(rideId), "offered");
+    assert.equal(await deliver(rideId), true);
+    assert.equal(await deliver(rideId), false);
+    assert.equal(pushes.at(-1).android.notification.channelId, "alpha_driver_requests_v3");
     await h.accept("driver0", 1, rideId);
+    assert.equal(await deliver(rideId), false);
     h.presence.driver0.activeRideId = rideId;
     assert.equal((await nearby(passengerId, pickup)).drivers.length, 0);
     await advance(rideId, "driver_arriving");
@@ -561,6 +576,7 @@ test("three consecutive cash rides across two passengers restore stale GPS witho
     assert.equal((await nearby("passengerB", destination)).drivers.length, 1);
   }
   assert.equal(h.sent.length, 3);
+  assert.equal(pushes.length, 3);
 });
 
 test("terminal availability recovery respects offline, a newer session, a new ride and newer GPS", async () => {
@@ -597,4 +613,39 @@ test("terminal availability recovery respects offline, a newer session, a new ri
   await recover(fix);
   assert.equal(h.presence[driverId].gpsUpdatedAt, fix.capturedAtMs);
   assert.equal(h.presence[driverId].isOnline, true);
+});
+
+
+test("cold discovery clears a completed reservation but never a current pending offer", async () => {
+  const h = harness(1);
+  h.coldTransactions();
+  h.docs.set("rides/finished", { status: "completed", driverId: "driver0" });
+  h.docs.set("driver_dispatch_reservations/driver0", { rideId: "finished", expiresAt: Timestamp.fromMillis(h.now() + 5000) });
+  h.presence.driver0.activeRideId = "finished";
+  h.docs.set("account_roles/passenger", { role: "passenger" });
+  const map = require("../passenger_locations_logic").createPassengerLocations({ db: h.db, realtimeDb: h.realtimeDb,
+    HttpsError: Error, limit: async () => {}, clock: h.now });
+  const request = { auth: { uid: "passenger" }, data: { latitude: 4.85, longitude: 31.6 } };
+  assert.equal((await map.nearby(request)).drivers.length, 1);
+  assert.equal(h.presence.driver0.activeRideId, undefined);
+  assert.equal(h.docs.has("driver_dispatch_reservations/driver0"), false);
+  assert.equal(await h.dispatch(), "offered");
+  assert.equal((await map.nearby(request)).drivers.length, 0);
+  assert.equal(h.docs.has("driver_dispatch_reservations/driver0"), true);
+});
+
+test("committed offer delivery retries a transient FCM failure, suppresses duplicates and ignores expiry", async () => {
+  const h = harness(1);
+  h.docs.set("driver_push_tokens/driver0", { token: "test-token-at-least-twenty-characters" });
+  assert.equal(await h.dispatch(), "offered");
+  let calls = 0;
+  const messaging = { send: async () => { if (++calls === 1) throw Error("temporary FCM failure"); } };
+  const deliver = () => require("../driver_offer_push").deliverDriverOffer({ db: h.db, messaging,
+    driverId: "driver0", rideId: "ride", round: 1, clock: h.now });
+  await assert.rejects(deliver(), /temporary FCM/);
+  assert.equal(await deliver(), true);
+  assert.equal(await deliver(), false);
+  h.advanceWithoutGps(60000);
+  assert.equal(await deliver(), false);
+  assert.equal(calls, 2);
 });

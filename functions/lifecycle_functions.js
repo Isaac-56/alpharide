@@ -54,7 +54,8 @@ async function syncDriverPresenceRide(driverId, rideId, completed, completionPoi
   }
 
   await reference.transaction((current) => {
-    if (!current || typeof current !== "object") return;
+    if (current == null) return null;
+    if (typeof current !== "object") return;
     if (current.activeRideId !== rideId) return;
     const next = { ...current };
     // Driver GPS service owns live coordinates. A delayed completion retry

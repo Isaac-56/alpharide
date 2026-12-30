@@ -67,6 +67,7 @@ const {
   validatePlaceSearchQuery,
 } = require("./call_center_logic");
 const { createDispatchEngine } = require("./dispatch_retry");
+const { deliverDriverOffer } = require("./driver_offer_push");
 const { createTtlCache } = require("./runtime_cache");
 const {
   buildRideOfferMessage,
@@ -273,7 +274,8 @@ async function markDriverPresenceBusy(driverId, rideId) {
 async function clearDriverPresenceBusy(driverId, rideId) {
   const reference = realtimeDb.ref(`driver_locations/${driverId}`);
   await reference.transaction((current) => {
-    if (!current || typeof current !== "object") return;
+    if (current == null) return null;
+    if (typeof current !== "object") return;
     if (current.activeRideId !== rideId) return;
     const next = { ...current, updatedAt: Date.now() };
     delete next.activeRideId;
@@ -412,7 +414,8 @@ exports.unregisterDriverPushToken = onCall(
 
 const { dispatchRide, releaseOfflineOffer } = createDispatchEngine({
   db, realtimeDb, Timestamp, FieldValue,
-  sendPush: sendRideOfferPushNotifications, logger,
+  sendPush: async ({ candidates, rideId, dispatchRound }) => Promise.all(candidates.map(({ driverId }) =>
+    deliverDriverOffer({ db, messaging, driverId, rideId, round: dispatchRound }))), logger,
 });
 
 const dispatchQueue = createDispatchQueue({
@@ -423,6 +426,18 @@ const dispatchQueue = createDispatchQueue({
       .enqueue(data, options),
   },
 });
+
+// A committed pending offer must notify even if the dispatch worker crashes
+// before making its immediate FCM call. The shared claim deduplicates both.
+exports.notifyPendingDriverOffer = onDocumentWritten(
+  { document: "driver_ride_offers/{driverId}/offers/{rideId}", region: REGION, retry: true },
+  async event => {
+    const offer = event.data?.after?.data();
+    if (!offer || offer.status !== "pending" || !Number.isInteger(offer.dispatchRound)) return;
+    await deliverDriverOffer({ db, messaging, driverId: event.params.driverId,
+      rideId: event.params.rideId, round: offer.dispatchRound });
+  },
+);
 
 exports.scheduleRideDispatch = onDocumentWritten(
   { document: "rides/{rideId}", region: REGION, retry: true },

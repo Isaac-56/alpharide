@@ -39,10 +39,10 @@ function createPassengerLocations({ db, realtimeDb, HttpsError, limit, clock = D
     for (const [index, [id, value]] of candidates.entries()) {
       const [profile, lock, wallet, reservation] = profiles.slice(index * 4, index * 4 + 4);
       const vehicleType = effectiveVehicleClassForProfile(profile.data());
-      if (!profileAllowsDispatch(profile.data(), vehicleType) || reservationIsActive(reservation, clock())) continue;
+      if (!profileAllowsDispatch(profile.data(), vehicleType)) continue;
       try { if (!walletState(wallet.data()).canGoOnline) continue; } catch { continue; }
-      if (lock.exists || value.activeRideId) {
-        if (!await releaseTerminalDriverLock({ db, realtimeDb, driverId: id, presence: value, initialLock: lock })) continue;
+      if (lock.exists || value.activeRideId || reservationIsActive(reservation, clock())) {
+        if (!await releaseTerminalDriverLock({ db, realtimeDb, driverId: id, presence: value, initialLock: lock, initialReservation: reservationIsActive(reservation, clock()) ? reservation : null })) continue;
         // Recheck both stores after repairing the old ride so concurrent
         // assignments or an offline transition cannot be exposed as available.
         const [latest, newLock, newReservation] = await Promise.all([
