@@ -52,10 +52,10 @@ function harness(count = 1) {
     },
   };
   const realtimeDb = { ref: (path) => ({
-      orderByChild: () => ({ startAt: () => ({ endAt: () => ({ get: async () => {
+      orderByChild: () => ({ startAt: () => ({ endAt: () => { const query = { limitToFirst: () => query, get: async () => {
         if (beforePresence) await beforePresence();
         return { exists: () => true, val: () => presence };
-      } }) }) }),
+      } }; return query; } }) }),
       transaction: async (callback) => {
       const id = path.split("/").at(-1);
       const next = callback(presence[id]);
@@ -93,7 +93,7 @@ function harness(count = 1) {
     callableError: (error) => error, dispatchRide: engine.dispatchRide, logger: { warn() {} },
   };
   vm.runInNewContext(handlerSource, context);
-  return { docs, sent, presence, db, addDriver,
+  return { docs, sent, presence, db, realtimeDb, addDriver, now: () => now,
     accept: (driverId, dispatchRound, rideId = "ride") => context.exports.acceptRideOffer({ auth: {uid: driverId}, data: {rideId, dispatchRound} }),
     reject: (driverId, dispatchRound) => context.exports.rejectRideOffer({ auth: { uid: driverId }, data: { rideId: "ride", dispatchRound } }),
     dispatch: (rideId = "ride") => engine.dispatchRide({ rideId }),
@@ -482,4 +482,69 @@ test("after a completed trip, the same driver can receive and accept the next pa
   await h.accept("driver0", 1, "second");
   assert.equal(h.docs.get("active_driver_rides/driver0").rideId, "second");
   assert.equal(h.docs.get("rides/second").status, "accepted");
+});
+
+test("integrated cash trip lifecycle releases both locks, returns driver to map and accepts another ride", async () => {
+  const h = harness(1);
+  const first = "first_ride";
+  const second = "second_ride";
+  const base = { ...h.docs.get("rides/ride") };
+  h.docs.delete("rides/ride");
+  h.docs.set("rides/" + first, base);
+  h.docs.set("active_passenger_rides/passenger", { rideId: first });
+  h.docs.set("account_roles/passenger", { role: "passenger" });
+  const vm = require("node:vm");
+  const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "../lifecycle_functions.js"), "utf8");
+  const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
+  class LifecycleTimestamp extends Timestamp {
+    static now() { return new LifecycleTimestamp(h.now()); }
+  }
+  const HttpsError = class extends Error { constructor(code, message) { super(message); this.code = code; } };
+  const lifecycle = {
+    exports: {}, REGION: "test", onCall: (_, handler) => handler,
+    db: h.db, realtimeDb: h.realtimeDb, Timestamp: LifecycleTimestamp, HttpsError,
+    FieldValue: { serverTimestamp: LifestyleNow, increment: value => value },
+    Date: { now: h.now }, logger: { warn() {}, error(...args) { throw args[1]; } },
+    ...require("../dispatch_logic"), ...require("../ride_logic"), ...require("../wallet_logic"),
+    ...require("../lifecycle_logic"), ...require("../accounting_logic"), ...require("../receipt_logic"),
+  };
+  function LifestyleNow() { return LifecycleTimestamp.now(); }
+  vm.runInNewContext(section("async function syncDriverPresenceRide(", "function rideActivityAt(") +
+    section("function requireAuthenticatedDriver(", "exports.recordRideProgress =") +
+    section("exports.updateRideStatus =", "exports.setRideWaiting ="), lifecycle);
+  const advance = (status, extra = {}) => lifecycle.exports.updateRideStatus({
+    auth: { uid: "driver0" }, data: { rideId: first, status, ...extra },
+  });
+  const map = require("../passenger_locations_logic").createPassengerLocations({
+    db: h.db, realtimeDb: h.realtimeDb, HttpsError, limit: async () => {}, clock: h.now,
+  });
+  const nearby = () => map.nearby({ auth: { uid: "passenger" }, data: base.pickup });
+  assert.equal((await nearby()).drivers.length, 1);
+  await h.dispatch(first);
+  assert.equal((await nearby()).drivers.length, 0);
+  await h.accept("driver0", 1, first);
+  h.presence.driver0.activeRideId = first;
+  assert.equal((await nearby()).drivers.length, 0);
+  await advance("driver_arriving");
+  await advance("arrived");
+  await advance("in_progress", { startPoint: { ...base.pickup, accuracy: 5 } });
+  h.advance(240000);
+  const dropoff = { ...base.destination, accuracy: 5 };
+  Object.assign(h.presence.driver0, dropoff);
+  const result = await advance("completed", { completionPoint: dropoff });
+  assert.equal(result.status, "completed");
+  assert.equal(result.settlementStatus, "wallet_deducted");
+  assert.equal(h.docs.has("active_driver_rides/driver0"), false);
+  assert.equal(h.docs.has("active_passenger_rides/passenger"), false);
+  assert.equal(h.presence.driver0.activeRideId, undefined);
+  assert.equal(h.presence.driver0.isOnline, true);
+  assert.ok(h.docs.get("driver_wallets/driver0").balance < 10000);
+  assert.ok(h.docs.get("ride_receipts/" + first).finalFare > 0);
+  assert.equal((await nearby()).drivers.length, 1);
+  h.docs.set("rides/" + second, { ...base, pickup: base.destination, destination: base.pickup,
+    requestedAt: Timestamp.fromMillis(h.now()) });
+  h.docs.set("active_passenger_rides/passenger", { rideId: second });
+  assert.equal(await h.dispatch(second), "offered");
+  await h.accept("driver0", 1, second);
+  assert.equal(h.docs.get("active_driver_rides/driver0").rideId, second);
 });
