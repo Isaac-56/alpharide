@@ -1,4 +1,4 @@
-import { renderRechargeReceipt, downloadRechargeReceipt } from "./recharge-receipt.mjs?v=20261230-paid";
+import { renderRechargeReceipt, downloadRechargeReceipt } from "./recharge-receipt.mjs?v=20261230-thermal";
 import { showTripReceipt, downloadTripReceipt } from "./trip-receipt.mjs?v=20261227-distance";
 import { configureAdminAppCheck } from "./app-attestation.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
@@ -461,7 +461,7 @@ async function downloadRechargePdf(receipt, button = el.receiptDownload) {
   setBusy(button, true, "Preparing…");
   const status = $("#recharge-download-status");
   if (button === el.receiptDownload) status.textContent = "";
-  try { await downloadRechargeReceipt(receipt); }
+  try { await downloadRechargeReceipt(receipt, { widthMm: Number($("#recharge-paper-width").value) }); }
   catch (error) {
     if (button === el.receiptDownload) status.textContent = readableError(error);
     else showToast(readableError(error), "error");
@@ -497,10 +497,11 @@ async function showRechargeReceipt(receipt) {
   $("#recharge-download-status").textContent = "";
   el.receiptDialog.hidden = false;
   try {
-    const { model, pages } = await renderRechargeReceipt(receipt);
+    const { model, pages } = await renderRechargeReceipt(receipt, { widthMm: Number($("#recharge-paper-width").value) });
     if (sequence !== rechargePreviewSequence || el.receiptDialog.hidden) return;
     for (const canvas of pages) {
       canvas.className = "recharge-receipt-sheet";
+      canvas.style.maxWidth = canvas.width / 2 + "px";
       canvas.setAttribute("role", "img");
       canvas.setAttribute("aria-label", `Paid wallet recharge receipt ${model.number}: ${model.total}. ${model.fields.map(([label, value]) => `${label}: ${value}`).join(". ")}`);
     }
@@ -601,7 +602,7 @@ async function loadRecharges() {
   setBusy(el.refreshRecharges, true, "Refreshing…"); el.rechargesBody.replaceChildren();
   try {
     const [result] = await Promise.all([api.recharges({ limit: 150 }), loadTopUpRequests()]); recharges = Array.isArray(result.data?.recharges) ? result.data.recharges : [];
-    recharges.forEach((item) => { const row = cellRow([dateTime(item.createdAtMillis), `${item.driverName || item.driverId?.slice(0, 12) || "—"}\n${item.phoneNumber || ""}`, `+${money(item.amount)} SSP`, item.plateNumber || "—", item.reference || "—", ""] , { 2: "credit" }); const button = document.createElement("button"); button.type = "button"; button.className = "text-button"; button.textContent = "Download PDF"; button.addEventListener("click", () => downloadRechargePdf(item, button)); row.lastElementChild.append(button); el.rechargesBody.append(row); });
+    recharges.forEach((item) => { const row = cellRow([dateTime(item.createdAtMillis), `${item.driverName || item.driverId?.slice(0, 12) || "—"}\n${item.phoneNumber || ""}`, `+${money(item.amount)} SSP`, item.plateNumber || "—", item.reference || "—", ""] , { 2: "credit" }); const button = document.createElement("button"); button.type = "button"; button.className = "text-button"; button.textContent = "View / PDF"; button.addEventListener("click", () => showRechargeReceipt(item)); row.lastElementChild.append(button); el.rechargesBody.append(row); });
     if (!recharges.length) { const row = cellRow(["No recharges recorded yet."]); row.firstElementChild.colSpan = 6; el.rechargesBody.append(row); }
   } catch (error) { const row = cellRow([readableError(error)]); row.firstElementChild.colSpan = 6; el.rechargesBody.append(row); }
   finally { setBusy(el.refreshRecharges, false); }
@@ -836,6 +837,7 @@ el.refreshRecharges.addEventListener("click", loadRecharges); el.refreshReceipts
 el.reviewStatus.addEventListener("change", updateReviewButtonState);
 $$('[data-recharge-amount]').forEach((button) => button.addEventListener("click", () => { el.rechargeAmount.value = button.dataset.rechargeAmount; updateRechargePagePreview(); })); el.rechargeAmount.addEventListener("input", updateRechargePagePreview); el.rechargeSearch.addEventListener("input", () => { el.rechargeDriver.value = ""; el.rechargeSelection.hidden = true; el.rechargeReference.value = ""; renderRechargeDrivers(); });
 el.receiptClose.addEventListener("click", () => { el.receiptDialog.hidden = true; }); el.receiptDownload.addEventListener("click", () => downloadRechargePdf(latestRechargeReceipt));
+$("#recharge-paper-width").addEventListener("change", () => { if (latestRechargeReceipt && !el.receiptDialog.hidden) showRechargeReceipt(latestRechargeReceipt); });
 
 el.rechargeForm.addEventListener("submit", async (event) => {
   event.preventDefault(); const driver = drivers.find((item) => item.driverId === el.rechargeDriver.value); if (!driver) return showToast("Search for and select a driver first.", "error"); const amount = Number(el.rechargeAmount.value);

@@ -58,3 +58,5 @@ label{display:grid;gap:7px;color:#344139;font-size:13px;font-weight:750}input,se
 /* Responsive wallet receipt preview uses the exact PDF artwork. */
 .receipt-dialog{width:min(100%,620px);max-height:calc(100dvh - 40px);overflow:auto;padding:18px}.receipt-dialog #receipt-content{padding:8px;display:grid;gap:12px}.recharge-receipt-sheet{display:block;width:100%;height:auto;background:#fff;border:1px solid #dce5dc;border-radius:4px}.receipt-dialog .dialog-icon{display:none}.receipt-dialog .dialog-actions{position:sticky;bottom:0;background:white;padding-top:8px}
 #recharge-download-status:empty{display:none}#recharge-download-status{color:var(--danger);margin:8px 0;font-size:13px}
+
+.receipt-paper-picker{display:grid;gap:6px;max-width:320px;margin:14px auto;text-align:left}.recharge-receipt-sheet{margin:0 auto}.receipt-dialog #receipt-content{justify-items:center}

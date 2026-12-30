@@ -6,7 +6,7 @@
     <meta name="description" content="Secure Alpha operations portal." />
     <title>Alpha Admin</title>
     <link rel="preconnect" href="https://www.gstatic.com" />
-    <link rel="stylesheet" href="/styles.css?v=20261230-paid" />
+    <link rel="stylesheet" href="/styles.css?v=20261230-thermal" />
   </head>
   <body>
     <main>
@@ -136,14 +136,14 @@
           </section>
         </div>
         <nav class="mobile-nav" aria-label="Mobile admin sections"><button class="active" data-view="overview">Overview</button><button data-view="drivers">Drivers</button><button data-view="passengers">Passengers</button><button data-view="recharges">Recharge</button><button data-view="rides">Rides</button><button data-view="receipts">Receipts</button><button data-view="finance">Finance</button><button data-view="commission-collected">Collected</button><button data-view="activity">Activity</button></nav>
-        <div id="receipt-dialog" class="dialog-backdrop" hidden><section class="confirm-dialog receipt-dialog" role="dialog" aria-modal="true"><div class="dialog-icon">▤</div><h2>Recharge complete</h2><div id="receipt-content"></div><p id="recharge-download-status" role="status"></p><div class="dialog-actions"><button id="receipt-close" class="secondary" type="button">Close</button><button id="receipt-download" class="primary" type="button">Download PDF</button></div></section></div>
+        <div id="receipt-dialog" class="dialog-backdrop" hidden><section class="confirm-dialog receipt-dialog" role="dialog" aria-modal="true"><div class="dialog-icon">▤</div><h2>Wallet recharge receipt</h2><label class="receipt-paper-picker">Receipt paper<select id="recharge-paper-width"><option value="80">80 mm thermal roll</option><option value="58">58 mm thermal roll</option></select></label><div id="receipt-content"></div><p id="recharge-download-status" role="status"></p><div class="dialog-actions"><button id="receipt-close" class="secondary" type="button">Close</button><button id="receipt-download" class="primary" type="button">Download PDF</button></div></section></div>
         <div id="ride-cancel-dialog" class="dialog-backdrop" hidden><form id="ride-cancel-form" class="confirm-dialog ride-cancel-dialog" role="dialog" aria-modal="true" aria-labelledby="ride-cancel-title"><div class="dialog-icon danger-icon">!</div><h2 id="ride-cancel-title">Cancel in-progress ride?</h2><p id="ride-cancel-summary"></p><label>Head-office reason<select id="ride-cancel-reason" required><option value="Phone unavailable">Driver or passenger phone unavailable</option><option value="Safety incident">Safety incident</option><option value="Fare dispute">Fare dispute</option><option value="Vehicle or trip problem">Vehicle or trip problem</option><option value="Passenger and driver agreed">Passenger and driver agreed</option><option value="Other operational reason">Other operational reason</option></select></label><label>Internal note <span class="optional">optional</span><textarea id="ride-cancel-note" maxlength="180" placeholder="Add the details confirmed by phone"></textarea></label><p class="danger-note">This ends the ride without charging commission and releases both accounts. The action is permanently audited.</p><div class="dialog-actions"><button id="ride-cancel-back" class="secondary" type="button">Go back</button><button id="ride-cancel-confirm" class="danger-button" type="submit">Cancel ride</button></div></form></div>
         <div id="confirm-dialog" class="dialog-backdrop" hidden><section class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title"><div class="dialog-icon">✓</div><h2 id="confirm-title">Confirm action</h2><p id="confirm-message"></p><label id="confirm-phone-label" hidden>Confirm complete phone number<input id="confirm-phone" type="tel" autocomplete="off" placeholder="Include the country code"></label><div id="confirm-wallet-section" hidden><p class="danger-note">Remaining wallet balance: <strong id="confirm-wallet-amount"></strong></p><label><input id="confirm-wallet-clear" type="checkbox"> I authorize clearing this balance to zero before deleting the account.</label><label>Reason for clearing the balance<textarea id="confirm-delete-reason" minlength="5" maxlength="240" placeholder="For example: test credit removed before launch"></textarea></label></div><div class="dialog-actions"><button id="confirm-cancel" class="secondary" type="button">Go back</button><button id="confirm-accept" class="primary" type="button">Confirm</button></div></section></div>
         <div id="toast" class="toast" role="status" hidden></div>
       </section>
     </main>
     <script defer src="/vendor/jspdf-4.2.1.umd.min.js"></script>
-    <script type="module" src="/app.js?v=20261230-paid"></script>
+    <script type="module" src="/app.js?v=20261230-thermal"></script>
   </body>
 </html>
 
