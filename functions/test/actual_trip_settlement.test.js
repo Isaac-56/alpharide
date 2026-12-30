@@ -36,10 +36,10 @@ function setup() {
       delete:r=>records.delete(r.path)});
   }};
   class HttpsError extends Error { constructor(code,message){super(message);this.code=code;} }
-  const ctx = {exports:{}, onCall:(_,fn)=>fn, REGION:"test", db, HttpsError,
+  const ctx = {exports:{}, onCall:(_,fn)=>fn, REGION:"test", db, realtimeDb: {}, HttpsError,
     requireAuthenticatedDriver:()=>"d1", validateRideId:x=>x, Timestamp, FieldValue:{increment:x=>x},
     ...lifecycle, ...fares, ...accounting, applyWalletDebit, buildReceiptNumber, haversineDistanceMeters,
-    syncDriverPresenceRide:async()=>{}, logger:{error:console.error,warn:console.warn}};
+    restoreFinishedDriverAvailability:async()=>{}, logger:{error:console.error,warn:console.warn}};
   vm.runInNewContext(block,ctx);
   return {records, ride, complete:data=>ctx.exports.updateRideStatus({data:{rideId:"ride-test-123456", status:"completed",...data}})};
 }

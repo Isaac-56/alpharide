@@ -36,4 +36,43 @@ async function releaseTerminalDriverLock({ db, realtimeDb, driverId, presence, i
 function reservationIsActive(snapshot, now) {
   return millis(snapshot.get("expiresAt")) > now;
 }
-module.exports = { releaseTerminalDriverLock, reservationIsActive };
+
+// The same RTDB record is the discovery registration. Release the exact
+// finished assignment and, when the completion supplied a real GPS sample,
+// republish it without changing the driver's online preference or session.
+async function restoreFinishedDriverAvailability({ db, realtimeDb, driverId, rideId, fix, clock = Date.now }) {
+  const lockRef = db.collection("active_driver_rides").doc(driverId);
+  const reservationRef = db.collection("driver_dispatch_reservations").doc(driverId);
+  const released = await db.runTransaction(async tx => {
+    const [ride, lock, reservation] = await Promise.all([
+      tx.get(db.collection("rides").doc(rideId)), tx.get(lockRef), tx.get(reservationRef),
+    ]);
+    if (!ride.exists || ride.get("driverId") !== driverId || !TERMINAL.has(ride.get("status"))) return false;
+    if (lock.exists && lock.get("rideId") !== rideId) return false;
+    if (lock.exists) tx.delete(lockRef);
+    if (reservation.exists && reservation.get("rideId") === rideId) tx.delete(reservationRef);
+    return true;
+  });
+  if (!released) return false;
+  await realtimeDb.ref(`driver_locations/${driverId}`).transaction(current => {
+    if (!current || typeof current !== "object" || (current.driverId && current.driverId !== driverId) ||
+        (current.activeRideId && current.activeRideId !== rideId)) return;
+    const next = { ...current };
+    const hadPointer = next.activeRideId === rideId;
+    if (hadPointer) delete next.activeRideId;
+    const now = clock();
+    const age = now - fix?.capturedAtMs;
+    const publish = current.driverId === driverId && current.isOnline === true && fix &&
+      typeof fix.presenceId === "string" && fix.presenceId === current.presenceId &&
+      Number.isFinite(fix.capturedAtMs) && age >= -5000 && age <= 90000 &&
+      Number.isFinite(fix.latitude) && Math.abs(fix.latitude) <= 90 &&
+      Number.isFinite(fix.longitude) && Math.abs(fix.longitude) <= 180 &&
+      Number.isFinite(fix.accuracy) && fix.accuracy >= 0 && fix.accuracy <= 100 &&
+      (!Number.isFinite(current.gpsUpdatedAt) || fix.capturedAtMs > current.gpsUpdatedAt);
+    if (publish) Object.assign(next, { latitude: fix.latitude, longitude: fix.longitude,
+      accuracy: fix.accuracy, gpsUpdatedAt: fix.capturedAtMs, updatedAt: now, lastUpdated: now });
+    if (hadPointer || publish) return next;
+  });
+  return true;
+}
+module.exports = { releaseTerminalDriverLock, reservationIsActive, restoreFinishedDriverAvailability };

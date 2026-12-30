@@ -36,6 +36,7 @@ const {
 const { calculateFare, farePolicyFor, waitingPolicyFor } = require("./ride_logic");
 const { buildReceiptNumber } = require("./receipt_logic");
 const { effectiveVehicleClassForProfile } = require("./vehicle_logic");
+const { restoreFinishedDriverAvailability } = require("./driver_availability_recovery");
 
 const REGION = "africa-south1";
 const SCHEDULE_REGION = "europe-west1";
@@ -475,7 +476,7 @@ exports.updateRideStatus = onCall(
       let resolvedStatus = requestedStatus;
       let resolvedFinalFare = null;
       let resolvedActualDistance = null;
-      let resolvedCompletionPoint = null;
+      let resolvedCompletionFix = null;
       let resolvedAccounting = null;
       let resolvedWaitingCharge = 0;
       let resolvedWaitingSeconds = 0;
@@ -500,7 +501,7 @@ exports.updateRideStatus = onCall(
           resolvedStatus = currentStatus;
           resolvedFinalFare = rideSnapshot.get("finalFare") ?? null;
           resolvedActualDistance = rideSnapshot.get("actualDistanceMeters") ?? null;
-          resolvedCompletionPoint = rideSnapshot.get("actualDestination") ?? null;
+          resolvedCompletionFix = null;
           resolvedWaitingCharge = rideSnapshot.get("waitingCharge") ?? 0;
           resolvedWaitingSeconds = rideSnapshot.get("waitingSeconds") ?? 0;
           if (currentStatus === "completed") {
@@ -609,7 +610,11 @@ exports.updateRideStatus = onCall(
           resolvedActualDistance = actualDistanceMeters;
           const plannedDestination = rideSnapshot.get("destination");
           const actualDestinationPoint = completionPoint;
-          resolvedCompletionPoint = completionPoint;
+          // Preserve the real device sample time and current online session.
+          // Never manufacture GPS freshness from the server completion time.
+          resolvedCompletionFix = { ...completionPoint,
+            capturedAtMs: request.data?.completionGpsCapturedAtMs,
+            presenceId: request.data?.completionPresenceId };
           const distanceToPlannedDestination = haversineDistanceMeters(
             actualDestinationPoint,
             plannedDestination,
@@ -840,9 +845,9 @@ exports.updateRideStatus = onCall(
 
       // Arrival/start do not change the presence's ride ID. Avoid rewriting it
       // after the authoritative status transaction on every button press.
-      if (resolvedStatus === "completed") await syncDriverPresenceRide(
-        driverId, rideId, true, resolvedCompletionPoint,
-      ).catch((presenceError) => {
+      if (resolvedStatus === "completed") await restoreFinishedDriverAvailability({
+        db, realtimeDb, driverId, rideId, fix: resolvedCompletionFix,
+      }).catch((presenceError) => {
         logger.warn("Could not synchronize active driver presence", {
           rideId,
           driverId,
@@ -1047,10 +1052,8 @@ exports.releaseFinishedDriverPresence = onDocumentDeleted(
   async (event) => {
     const rideId = event.data?.get("rideId");
     if (typeof rideId !== "string" || !rideId) return;
-    const ride = await db.collection("rides").doc(rideId).get();
-    if (!ride.exists || ride.get("driverId") !== event.params.driverId ||
-        !["completed", "cancelled", "expired"].includes(ride.get("status"))) return;
-    await syncDriverPresenceRide(event.params.driverId, rideId, true);
+    await restoreFinishedDriverAvailability({ db, realtimeDb,
+      driverId: event.params.driverId, rideId });
   },
 );
 

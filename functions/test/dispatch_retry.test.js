@@ -72,7 +72,7 @@ function harness(count = 1) {
     sendPush: async (data) => sent.push(data), logger: { warn() {} }, clock: () => now,
   });
   const addDriver = (id, offset = 0) => {
-    presence[id] = { driverId: id, isOnline: true, updatedAt: now, gpsUpdatedAt: now, vehicleType: "Boda", latitude: 4.85 + offset, longitude: 31.6 };
+    presence[id] = { driverId: id, isOnline: true, presenceId: `session-${id}`, updatedAt: now, gpsUpdatedAt: now, vehicleType: "Boda", latitude: 4.85 + offset, longitude: 31.6 };
     docs.set(`drivers/${id}`, { reviewStatus: "approved", registration: { vehicleType: "Boda" } });
     docs.set(`driver_wallets/${id}`, { balance: 10000 });
   };
@@ -99,6 +99,7 @@ function harness(count = 1) {
     dispatch: (rideId = "ride") => engine.dispatchRide({ rideId }),
     releaseOffline: driverId => engine.releaseOfflineOffer(driverId),
     advance: (ms) => { now += ms; for (const value of Object.values(presence)) { value.updatedAt = now; value.gpsUpdatedAt = now; } },
+    advanceWithoutGps: (ms) => { now += ms; },
     beforePresence: (fn) => { beforePresence = fn; },
     wroteBeforeRead: () => wroteBeforeRead,
     reads: () => reads,
@@ -484,15 +485,15 @@ test("after a completed trip, the same driver can receive and accept the next pa
   assert.equal(h.docs.get("rides/second").status, "accepted");
 });
 
-test("integrated cash trip lifecycle releases both locks, returns driver to map and accepts another ride", async () => {
+test("three consecutive cash rides across two passengers restore stale GPS without toggling online", async () => {
   const h = harness(1);
   const first = "first_ride";
-  const second = "second_ride";
   const base = { ...h.docs.get("rides/ride") };
   h.docs.delete("rides/ride");
   h.docs.set("rides/" + first, base);
   h.docs.set("active_passenger_rides/passenger", { rideId: first });
   h.docs.set("account_roles/passenger", { role: "passenger" });
+  h.docs.set("account_roles/passengerB", { role: "passenger" });
   const vm = require("node:vm");
   const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "../lifecycle_functions.js"), "utf8");
   const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
@@ -507,44 +508,93 @@ test("integrated cash trip lifecycle releases both locks, returns driver to map 
     Date: { now: h.now }, logger: { warn() {}, error(...args) { throw args[1]; } },
     ...require("../dispatch_logic"), ...require("../ride_logic"), ...require("../wallet_logic"),
     ...require("../lifecycle_logic"), ...require("../accounting_logic"), ...require("../receipt_logic"),
+    restoreFinishedDriverAvailability: (args) => require("../driver_availability_recovery")
+      .restoreFinishedDriverAvailability({ ...args, clock: h.now }),
   };
   function LifestyleNow() { return LifecycleTimestamp.now(); }
   vm.runInNewContext(section("async function syncDriverPresenceRide(", "function rideActivityAt(") +
     section("function requireAuthenticatedDriver(", "exports.recordRideProgress =") +
     section("exports.updateRideStatus =", "exports.setRideWaiting ="), lifecycle);
-  const advance = (status, extra = {}) => lifecycle.exports.updateRideStatus({
-    auth: { uid: "driver0" }, data: { rideId: first, status, ...extra },
+  const advance = (rideId, status, extra = {}) => lifecycle.exports.updateRideStatus({
+    auth: { uid: "driver0" }, data: { rideId, status, ...extra },
   });
   const map = require("../passenger_locations_logic").createPassengerLocations({
     db: h.db, realtimeDb: h.realtimeDb, HttpsError, limit: async () => {}, clock: h.now,
   });
-  const nearby = () => map.nearby({ auth: { uid: "passenger" }, data: base.pickup });
-  assert.equal((await nearby()).drivers.length, 1);
-  await h.dispatch(first);
-  assert.equal((await nearby()).drivers.length, 0);
-  await h.accept("driver0", 1, first);
-  h.presence.driver0.activeRideId = first;
-  assert.equal((await nearby()).drivers.length, 0);
-  await advance("driver_arriving");
-  await advance("arrived");
-  await advance("in_progress", { startPoint: { ...base.pickup, accuracy: 5 } });
-  h.advance(240000);
-  const dropoff = { ...base.destination, accuracy: 5 };
-  Object.assign(h.presence.driver0, dropoff);
-  const result = await advance("completed", { completionPoint: dropoff });
-  assert.equal(result.status, "completed");
-  assert.equal(result.settlementStatus, "wallet_deducted");
-  assert.equal(h.docs.has("active_driver_rides/driver0"), false);
-  assert.equal(h.docs.has("active_passenger_rides/passenger"), false);
-  assert.equal(h.presence.driver0.activeRideId, undefined);
-  assert.equal(h.presence.driver0.isOnline, true);
-  assert.ok(h.docs.get("driver_wallets/driver0").balance < 10000);
-  assert.ok(h.docs.get("ride_receipts/" + first).finalFare > 0);
-  assert.equal((await nearby()).drivers.length, 1);
-  h.docs.set("rides/" + second, { ...base, pickup: base.destination, destination: base.pickup,
-    requestedAt: Timestamp.fromMillis(h.now()) });
-  h.docs.set("active_passenger_rides/passenger", { rideId: second });
-  assert.equal(await h.dispatch(second), "offered");
-  await h.accept("driver0", 1, second);
-  assert.equal(h.docs.get("active_driver_rides/driver0").rideId, second);
+  const nearby = (uid, point) => map.nearby({ auth: { uid }, data: point });
+  const sessionId = h.presence.driver0.presenceId;
+  // Plenty of wallet credit: a zero balance is a legitimate exclusion.
+  h.docs.set("driver_wallets/driver0", { balance: 1000000 });
+  for (const [i, passengerId] of ["passenger", "passengerB", "passengerB"].entries()) {
+    const rideId = i === 0 ? first : `next_ride_${i}`;
+    const pickup = i % 2 ? base.destination : base.pickup;
+    const destination = i % 2 ? base.pickup : base.destination;
+    h.docs.set(`rides/${rideId}`, { ...base, passengerId, pickup, destination,
+      requestedAt: Timestamp.fromMillis(h.now()) });
+    h.docs.set(`active_passenger_rides/${passengerId}`, { rideId });
+    assert.equal((await nearby(passengerId, pickup)).drivers.length, 1);
+    assert.equal(await h.dispatch(rideId), "offered");
+    await h.accept("driver0", 1, rideId);
+    h.presence.driver0.activeRideId = rideId;
+    assert.equal((await nearby(passengerId, pickup)).drivers.length, 0);
+    await advance(rideId, "driver_arriving");
+    await advance(rideId, "arrived");
+    await advance(rideId, "in_progress", { startPoint: { ...pickup, accuracy: 5 } });
+    // Simulate a stalled location listener: neither test clock nor heartbeat
+    // may silently make the GPS position fresh before completion.
+    h.advanceWithoutGps(240000);
+    assert.ok(h.now() - h.presence.driver0.gpsUpdatedAt > 90000);
+    const dropoff = { ...destination, accuracy: 5 };
+    const result = await advance(rideId, "completed", { completionPoint: dropoff,
+      completionGpsCapturedAtMs: h.now() - 1000, completionPresenceId: sessionId });
+    assert.equal(result.status, "completed");
+    assert.equal(result.settlementStatus, "wallet_deducted");
+    assert.equal(h.docs.has("active_driver_rides/driver0"), false);
+    assert.equal(h.docs.has(`active_passenger_rides/${passengerId}`), false);
+    assert.equal(h.presence.driver0.activeRideId, undefined);
+    assert.equal(h.presence.driver0.isOnline, true);
+    assert.equal(h.presence.driver0.presenceId, sessionId);
+    assert.equal(h.presence.driver0.gpsUpdatedAt, h.now() - 1000);
+    assert.equal(h.presence.driver0.latitude, dropoff.latitude);
+    assert.equal(h.presence.driver0.longitude, dropoff.longitude);
+    assert.ok(h.docs.get(`ride_receipts/${rideId}`).finalFare > 0);
+    assert.equal((await nearby("passengerB", destination)).drivers.length, 1);
+  }
+  assert.equal(h.sent.length, 3);
+});
+
+test("terminal availability recovery respects offline, a newer session, a new ride and newer GPS", async () => {
+  const { restoreFinishedDriverAvailability } = require("../driver_availability_recovery");
+  const h = harness(1);
+  const driverId = "driver0", rideId = "finished";
+  h.docs.set(`rides/${rideId}`, { driverId, status: "completed" });
+  const recover = (fix) => restoreFinishedDriverAvailability({ db: h.db, realtimeDb: h.realtimeDb,
+    driverId, rideId, fix, clock: h.now });
+  const original = { ...h.presence[driverId] };
+  h.advanceWithoutGps(100000);
+  const fix = { latitude: 4.86, longitude: 31.61, accuracy: 5, capturedAtMs: h.now() - 1000,
+    presenceId: original.presenceId };
+  h.presence[driverId] = { ...original, isOnline: false, activeRideId: rideId };
+  assert.equal(await recover(fix), true);
+  assert.equal(h.presence[driverId].isOnline, false);
+  assert.equal(h.presence[driverId].gpsUpdatedAt, original.gpsUpdatedAt);
+  assert.equal(h.presence[driverId].activeRideId, undefined);
+  h.presence[driverId] = { ...original, presenceId: "new-session" };
+  await recover(fix);
+  assert.equal(h.presence[driverId].gpsUpdatedAt, original.gpsUpdatedAt);
+  h.presence[driverId] = { ...original, activeRideId: "new-trip" };
+  h.docs.set(`active_driver_rides/${driverId}`, { rideId: "new-trip" });
+  assert.equal(await recover(fix), false);
+  assert.equal(h.presence[driverId].activeRideId, "new-trip");
+  h.docs.delete(`active_driver_rides/${driverId}`);
+  h.presence[driverId] = { ...original, gpsUpdatedAt: h.now(), latitude: 4.87 };
+  await recover(fix);
+  assert.equal(h.presence[driverId].latitude, 4.87);
+  h.presence[driverId] = { ...original };
+  await recover({ ...fix, capturedAtMs: original.gpsUpdatedAt });
+  assert.equal(h.presence[driverId].gpsUpdatedAt, original.gpsUpdatedAt);
+  // A reconnect can publish a newer genuine location in the same RTDB record.
+  await recover(fix);
+  assert.equal(h.presence[driverId].gpsUpdatedAt, fix.capturedAtMs);
+  assert.equal(h.presence[driverId].isOnline, true);
 });

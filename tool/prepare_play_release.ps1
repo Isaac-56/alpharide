@@ -79,6 +79,10 @@ foreach ($app in $apps) {
     } finally { Pop-Location }
     flutter pub get
     Assert-Command 'Flutter dependencies failed.'
+    if ($app.Name -eq 'AlphaPlus') {
+        flutter test --no-pub test/driver_presence_connection_test.dart
+        Assert-Command 'Driver availability recovery regression failed.'
+    }
     Restore-ReleaseGradleWrapper
     flutter build apk --release --no-pub --build-number=$BuildNumber --dart-define=ALPHA_APP_CHECK_DEBUG=false
     Assert-Command "APK build failed for $($app.Name)."
