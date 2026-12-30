@@ -1,3 +1,4 @@
+import { renderRechargeReceipt, downloadRechargeReceipt } from "./recharge-receipt.mjs?v=20261230-paid";
 import { showTripReceipt, downloadTripReceipt } from "./trip-receipt.mjs?v=20261227-distance";
 import { configureAdminAppCheck } from "./app-attestation.js";
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
@@ -455,22 +456,17 @@ function updateRechargePagePreview() {
     : "Choose a driver and amount to preview the recharge.";
 }
 
-function pdfEscape(value) { return String(value ?? "").replace(/[^\x20-\x7E]/g, " ").replace(/[()\\]/g, "\\$&"); }
-function safeDocumentToken(value, fallback) { const token = String(value || fallback).replace(/[^a-z0-9_-]/gi, "-").replace(/-+/g, "-").replace(/^-|-$/g, ""); return token || fallback; }
-function downloadPdfDocument(lines, filename) {
-  const safeLines = lines.map((line) => String(line ?? ""));
-  const commands = ["BT", "/F1 15 Tf", "50 790 Td", `(${pdfEscape(safeLines[0])}) Tj`, "/F1 11 Tf"];
-  safeLines.slice(1).forEach((line) => commands.push("0 -28 Td", `(${pdfEscape(line)}) Tj`)); commands.push("ET");
-  const stream = commands.join("\n");
-  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>", `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
-  let pdf = "%PDF-1.4\n"; const offsets = [0]; objects.forEach((object, index) => { offsets.push(pdf.length); pdf += `${index + 1} 0 obj\n${object}\nendobj\n`; }); const xref = pdf.length; pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`; offsets.slice(1).forEach((offset) => { pdf += `${String(offset).padStart(10, "0")} 00000 n \n`; }); pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
-  const link = document.createElement("a"); link.href = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" })); link.download = filename; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-}
-function downloadRechargePdf(receipt) {
+async function downloadRechargePdf(receipt, button = el.receiptDownload) {
   if (!receipt) return;
-  const receiptNumber = receipt.receiptNumber || receipt.reference || `ALP-${safeDocumentToken(receipt.plateNumber, "DRIVER")}-${safeDocumentToken(receipt.rechargeId || receipt.transactionId, "RECHARGE")}`;
-  const lines = ["ALPHA RIDE - WALLET RECHARGE RECEIPT", `Receipt: ${receiptNumber}`, `Date: ${dateTime(receipt.createdAtMillis)}`, `Driver: ${receipt.driverName || receipt.driverId || "-"}`, `Phone: ${receipt.phoneNumber || "-"}`, `Plate: ${receipt.plateNumber || "-"}`, `Amount: ${money(receipt.amount)} SSP`, `Balance before: ${money(receipt.balanceBefore)} SSP`, `Balance after: ${money(receipt.balanceAfter)} SSP`, `Administrator: ${receipt.administratorEmail || "Authorized admin"}`, `Note: ${receipt.note || "-"}`];
-  downloadPdfDocument(lines, `AlphaRide-Recharge-${safeDocumentToken(receiptNumber, "Receipt")}.pdf`);
+  setBusy(button, true, "Preparing…");
+  const status = $("#recharge-download-status");
+  if (button === el.receiptDownload) status.textContent = "";
+  try { await downloadRechargeReceipt(receipt); }
+  catch (error) {
+    if (button === el.receiptDownload) status.textContent = readableError(error);
+    else showToast(readableError(error), "error");
+  }
+  finally { setBusy(button, false); }
 }
 async function downloadRideReceiptPdf(receipt) {
   try { await downloadTripReceipt(receipt); }
@@ -493,11 +489,25 @@ function appendTripReceiptActions(container, receipt) {
   container.append(view, download);
 }
 
-function showRechargeReceipt(receipt) {
-  const receiptNumber = receipt.receiptNumber || receipt.reference || `ALP-${safeDocumentToken(receipt.plateNumber, "DRIVER")}-${safeDocumentToken(receipt.rechargeId || receipt.transactionId, "RECHARGE")}`;
-  latestRechargeReceipt = { ...receipt, receiptNumber }; el.receiptContent.replaceChildren();
-  [["Receipt", receiptNumber], ["Driver", receipt.driverName], ["Phone", receipt.phoneNumber], ["Plate", receipt.plateNumber], ["Amount", `${money(receipt.amount)} SSP`], ["New balance", `${money(receipt.balanceAfter)} SSP`]].forEach(([label, value]) => { const row = document.createElement("p"); row.innerHTML = `<strong></strong><span></span>`; row.querySelector("strong").textContent = label; row.querySelector("span").textContent = value || "—"; el.receiptContent.append(row); });
+let rechargePreviewSequence = 0;
+async function showRechargeReceipt(receipt) {
+  const sequence = ++rechargePreviewSequence;
+  latestRechargeReceipt = receipt;
+  el.receiptContent.textContent = "Preparing receipt…";
+  $("#recharge-download-status").textContent = "";
   el.receiptDialog.hidden = false;
+  try {
+    const { model, pages } = await renderRechargeReceipt(receipt);
+    if (sequence !== rechargePreviewSequence || el.receiptDialog.hidden) return;
+    for (const canvas of pages) {
+      canvas.className = "recharge-receipt-sheet";
+      canvas.setAttribute("role", "img");
+      canvas.setAttribute("aria-label", `Paid wallet recharge receipt ${model.number}: ${model.total}. ${model.fields.map(([label, value]) => `${label}: ${value}`).join(". ")}`);
+    }
+    el.receiptContent.replaceChildren(...pages);
+  } catch (error) {
+    if (sequence === rechargePreviewSequence) el.receiptContent.textContent = readableError(error);
+  }
 }
 
 const proofDialog = $("#top-up-proof-dialog");
@@ -569,9 +579,11 @@ async function reviewTopUp(approved) {
   reviewingTopUp = true;
   $("#top-up-approve").disabled = true; $("#top-up-reject").disabled = true;
   try {
-    if (approved) await api.creditWallet({ topUpRequestId: item.requestId });
-    else await api.rejectTopUp({ requestId: item.requestId, reason });
+    const result = approved
+      ? await api.creditWallet({ topUpRequestId: item.requestId })
+      : await api.rejectTopUp({ requestId: item.requestId, reason });
     closeTopUpProof();
+    if (approved && result.data?.receipt) showRechargeReceipt(result.data.receipt);
     showToast(approved ? "Payment approved and wallet credited." : "Payment rejected.");
     await Promise.all([loadRecharges(), loadDrivers(), loadOverview()]);
   } catch (error) {
@@ -589,7 +601,7 @@ async function loadRecharges() {
   setBusy(el.refreshRecharges, true, "Refreshing…"); el.rechargesBody.replaceChildren();
   try {
     const [result] = await Promise.all([api.recharges({ limit: 150 }), loadTopUpRequests()]); recharges = Array.isArray(result.data?.recharges) ? result.data.recharges : [];
-    recharges.forEach((item) => { const row = cellRow([dateTime(item.createdAtMillis), `${item.driverName || item.driverId?.slice(0, 12) || "—"}\n${item.phoneNumber || ""}`, `+${money(item.amount)} SSP`, item.plateNumber || "—", item.reference || "—", ""] , { 2: "credit" }); const button = document.createElement("button"); button.type = "button"; button.className = "text-button"; button.textContent = "Download PDF"; button.addEventListener("click", () => downloadRechargePdf(item)); row.lastElementChild.append(button); el.rechargesBody.append(row); });
+    recharges.forEach((item) => { const row = cellRow([dateTime(item.createdAtMillis), `${item.driverName || item.driverId?.slice(0, 12) || "—"}\n${item.phoneNumber || ""}`, `+${money(item.amount)} SSP`, item.plateNumber || "—", item.reference || "—", ""] , { 2: "credit" }); const button = document.createElement("button"); button.type = "button"; button.className = "text-button"; button.textContent = "Download PDF"; button.addEventListener("click", () => downloadRechargePdf(item, button)); row.lastElementChild.append(button); el.rechargesBody.append(row); });
     if (!recharges.length) { const row = cellRow(["No recharges recorded yet."]); row.firstElementChild.colSpan = 6; el.rechargesBody.append(row); }
   } catch (error) { const row = cellRow([readableError(error)]); row.firstElementChild.colSpan = 6; el.rechargesBody.append(row); }
   finally { setBusy(el.refreshRecharges, false); }

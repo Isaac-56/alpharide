@@ -54,3 +54,7 @@ label{display:grid;gap:7px;color:#344139;font-size:13px;font-weight:750}input,se
 .trip-receipt-paper dl{border-top:1px solid #dce5dc;padding-top:22px;margin-top:22px}.trip-receipt-paper dt{color:#237332;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.5px}.trip-receipt-paper dd{margin:5px 0 18px;line-height:1.5;white-space:pre-wrap}
 .trip-receipt-total{padding:12px 18px;max-width:380px;margin:0 auto;background:#edfae9;border-radius:12px}.trip-receipt-total span{display:block;font-size:12px;font-weight:800}.trip-receipt-total strong{display:block;font-size:30px;margin-top:6px}
 .trip-receipt-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:16px}.trip-receipt-actions button{flex:1;min-width:120px}.trip-receipt-dialog>[role=status]:empty{display:none}
+
+/* Responsive wallet receipt preview uses the exact PDF artwork. */
+.receipt-dialog{width:min(100%,620px);max-height:calc(100dvh - 40px);overflow:auto;padding:18px}.receipt-dialog #receipt-content{padding:8px;display:grid;gap:12px}.recharge-receipt-sheet{display:block;width:100%;height:auto;background:#fff;border:1px solid #dce5dc;border-radius:4px}.receipt-dialog .dialog-icon{display:none}.receipt-dialog .dialog-actions{position:sticky;bottom:0;background:white;padding-top:8px}
+#recharge-download-status:empty{display:none}#recharge-download-status{color:var(--danger);margin:8px 0;font-size:13px}
