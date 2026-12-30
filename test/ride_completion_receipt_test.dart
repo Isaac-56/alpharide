@@ -34,6 +34,7 @@ void main() {
                     finalFare: 10300,
                     currencyCode: 'SSP',
                     waitingCharge: 300,
+                    actualDistanceMeters: 4200,
                   ),
                   pickupAddress: 'A long pickup address near Imperial Plaza Hotel, Juba, Central Equatoria',
                   destinationAddress: 'Customer-selected drop-off near Grand Hotel, Juba, Central Equatoria',
@@ -53,3 +54,4 @@ void main() {
     });
   }
 }
+

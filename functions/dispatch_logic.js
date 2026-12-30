@@ -10,9 +10,11 @@ const PRESENCE_FRESH_MS = 90 * 1000;
 const DISPATCH_RADIUS_METERS = 12 * 1000;
 const ACCEPTANCE_PICKUP_RADIUS_METERS = 15 * 1000;
 const PRESENCE_CANDIDATE_SCAN_LIMIT = 25;
-const MAX_DRIVER_OFFERS = 5;
+const MAX_DRIVER_OFFERS = 1;
+const SEARCH_WINDOW_MS = 300000;
+const DISPATCH_RADIUS_STEPS = [2000, 5000, 8000, DISPATCH_RADIUS_METERS];
 const OFFER_WINDOW_MS = 30 * 1000;
-const DISPATCH_ALGORITHM_VERSION = 3;
+const DISPATCH_ALGORITHM_VERSION = 5;
 
 function normalizeVehicleType(value) {
   return normalizeVehicleClass(value);
@@ -128,6 +130,13 @@ function haversineDistanceMeters(first, second) {
   return earthRadiusMeters * c;
 }
 
+function freshDriverGps(presence, nowMs = Date.now()) {
+  // A heartbeat is not proof of a current GPS fix. Older APKs must update.
+  const fix = presence?.gpsUpdatedAt;
+  const age = nowMs - fix;
+  return Number.isFinite(fix) && age >= -5000 && age <= PRESENCE_FRESH_MS;
+}
+
 function presenceAllowsAcceptance({
   presence,
   driverId,
@@ -147,7 +156,7 @@ function presenceAllowsAcceptance({
   if (!Number.isFinite(updatedAt)) return false;
   const ageMs = nowMs - updatedAt;
   // RTDB and Functions clocks can differ slightly; reject substantial future dates.
-  if (ageMs < -5000 || ageMs > PRESENCE_FRESH_MS) return false;
+  if (ageMs < -5000 || ageMs > PRESENCE_FRESH_MS || !freshDriverGps(presence, nowMs)) return false;
 
   const storedDriverId =
     typeof presence.driverId === "string" ? presence.driverId.trim() : "";
@@ -354,9 +363,12 @@ module.exports = {
   DISPATCH_ALGORITHM_VERSION,
   DISPATCH_RADIUS_METERS,
   MAX_DRIVER_OFFERS,
+  SEARCH_WINDOW_MS,
+  DISPATCH_RADIUS_STEPS,
   OFFER_WINDOW_MS,
   PRESENCE_CANDIDATE_SCAN_LIMIT,
   PRESENCE_FRESH_MS,
+  freshDriverGps,
   approvedDriverPhotoStoragePath,
   buildDriverPublicSummary,
   haversineDistanceMeters,
@@ -368,5 +380,6 @@ module.exports = {
   selectPresenceCandidates,
   validateRideId,
 };
+
 
 

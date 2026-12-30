@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:geocoding/geocoding.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../account/account_ui.dart';
@@ -71,6 +72,7 @@ class _DestinationSearchState extends State<DestinationSearch> {
 
     final String query = value.trim();
     final int requestId = ++_searchRequestId;
+    final cached = _placesService.cachedSearch(query, widget.currentLatitude, widget.currentLongitude);
 
     setState(() {
       _errorMessage = null;
@@ -78,15 +80,25 @@ class _DestinationSearchState extends State<DestinationSearch> {
       if (query.isEmpty) {
         _predictions.clear();
         _isSearching = false;
+      } else if (cached != null) {
+        _predictions..clear()..addAll(cached);
+        _isSearching = false;
       } else {
+        // Never show unrelated results from the previous query while waiting.
+        _predictions.removeWhere((place) =>
+          !('${place.mainText} ${place.secondaryText}'.toLowerCase().contains(query.toLowerCase())));
         _isSearching = true;
       }
     });
 
-    if (query.isEmpty) return;
+    if (query.isEmpty || cached != null) return;
 
+    if (query.length == 1) {
+      unawaited(_search(query, requestId));
+      return;
+    }
     _searchDebounce = Timer(
-      const Duration(milliseconds: 350),
+      const Duration(milliseconds: 100),
       () => _search(query, requestId),
     );
   }
@@ -119,8 +131,8 @@ class _DestinationSearchState extends State<DestinationSearch> {
     try {
       final List<PredictionModel> results = await _placesService.searchPlaces(
         query,
-        widget.latitude,
-        widget.longitude,
+        widget.currentLatitude,
+        widget.currentLongitude,
       );
 
       if (!mounted ||
@@ -144,7 +156,7 @@ class _DestinationSearchState extends State<DestinationSearch> {
       }
 
       setState(() {
-        _predictions.clear();
+        // Keep matching suggestions usable if the new network request fails.
         _isSearching = false;
         _errorMessage = PlacesService.errorMessage(error);
       });
@@ -193,6 +205,7 @@ class _DestinationSearchState extends State<DestinationSearch> {
           longitude: longitude,
           address: address.isEmpty ? prediction.secondaryText : address,
           name: placeName.isEmpty ? prediction.mainText : placeName,
+          placeId: prediction.placeId,
         ),
       );
     } catch (error) {
@@ -259,8 +272,25 @@ class _DestinationSearchState extends State<DestinationSearch> {
     });
   }
 
-  void _useCurrentLocation() {
+  Future<void> _useCurrentLocation() async {
     if (_isOpeningMap || _isResolvingPlace) return;
+    _searchDebounce?.cancel();
+    _searchRequestId++;
+    setState(() { _isOpeningMap = true; _isSearching = false; _errorMessage = null; });
+    try {
+      final places = await placemarkFromCoordinates(widget.currentLatitude, widget.currentLongitude)
+          .timeout(const Duration(seconds: 5));
+      if (!mounted) return;
+      if (places.isEmpty || places.first.isoCountryCode?.toUpperCase() != 'SS') {
+        throw const FormatException('Choose a verified location in South Sudan.');
+      }
+    } catch (_) {
+      if (mounted) setState(() {
+        _isOpeningMap = false;
+        _errorMessage = 'Could not verify your current location in South Sudan. Choose a search result or map point.';
+      });
+      return;
+    }
 
     final String currentAddress = widget.currentAddress.trim();
 
@@ -701,6 +731,13 @@ class _DestinationSearchState extends State<DestinationSearch> {
                   },
                 ),
               ),
+            if (_predictions.isNotEmpty)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(24, 0, 24, 16),
+                  child: Text('Google Maps', style: TextStyle(fontSize: 14)),
+                ),
+              ),
             if (!_isSearching &&
                 hasQuery &&
                 _predictions.isEmpty &&
@@ -839,3 +876,6 @@ class _SearchResultTile extends StatelessWidget {
     );
   }
 }
+
+
+

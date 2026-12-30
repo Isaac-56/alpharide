@@ -12,6 +12,7 @@ function harness(option, overrides = {}) {
     constructor(ms) { this.ms = ms; }
     toMillis() { return this.ms; }
     static now() { return new Timestamp(200000); }
+    static fromMillis(ms) { return new Timestamp(ms); }
   }
   class HttpsError extends Error {
     constructor(code, message) { super(message); this.code = code; }
@@ -61,3 +62,4 @@ test("other drivers and inactive rides cannot update the running fare", async ()
   await assert.rejects(h.record(), e => e.code === "failed-precondition");
   assert.equal(h.ride.liveDistanceFare, undefined);
 });
+

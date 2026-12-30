@@ -29,6 +29,7 @@ function buildRideOfferMessage({
   estimatedFare,
   currencyCode,
   dispatchRound,
+  remainingMs = 30000,
 }) {
   const round = Number.isInteger(dispatchRound) && dispatchRound > 0 ? dispatchRound : 0;
   const eventId = `ride_offer:${rideId}${round ? `:${round}` : ""}`;
@@ -36,15 +37,15 @@ function buildRideOfferMessage({
     token: validatePushToken(token),
     notification: {
       title: `New ${rideLabel(rideOptionId)} ride request`,
-      body: `${pickupAddress} · ${estimatedFare} ${currencyCode}`,
+      body: "Open Alpha Plus to review the request.",
     },
     data: { type: "ride_offer", rideId, rideOptionId, eventId, dispatchRound: String(round) },
     android: {
       priority: "high",
-      ttl: 30000,
-      notification: { priority: "high", sound: "alpha_luxe", channelId: "alpha_ride_alerts_luxe_v2", tag: eventId },
+      ttl: Math.max(0, Math.min(30000, Math.floor(remainingMs))),
+      notification: { priority: "high", sound: "alpha_luxe", channelId: "alpha_driver_requests_v3", tag: eventId, visibility: "private" },
     },
-    apns: { payload: { aps: { sound: "alpha_luxe.wav" } } },
+    apns: { headers: { "apns-priority": "10", "apns-collapse-id": eventId.slice(0, 64) }, payload: { aps: { sound: "alpha_luxe.wav" } } },
   };
 }
 

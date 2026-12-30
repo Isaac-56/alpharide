@@ -1,3 +1,4 @@
+import '../receipts/trip_receipt.dart';
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -518,6 +519,12 @@ class _OrderCard extends StatelessWidget {
                       'Destination unavailable',
                   highlighted: true,
                 ),
+                if (normalizedStatus == 'completed' && order['id'] != null)
+                  TextButton.icon(
+                    onPressed: () => openTripReceipt(context, order['id'].toString()),
+                    icon: const Icon(Icons.receipt_long),
+                    label: const Text('View receipt / Share PDF'),
+                  ),
               ],
             ),
           ),

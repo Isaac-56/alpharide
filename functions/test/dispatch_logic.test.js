@@ -40,6 +40,7 @@ test("candidate selection keeps fresh matching nearby drivers sorted", () => {
         latitude: 4.8520,
         longitude: 31.5830,
         updatedAt: nowMs - 1000,
+        gpsUpdatedAt: nowMs - 1000,
       },
       farther: {
         driverId: "farther",
@@ -48,6 +49,7 @@ test("candidate selection keeps fresh matching nearby drivers sorted", () => {
         latitude: 4.86,
         longitude: 31.59,
         updatedAt: nowMs - 2000,
+        gpsUpdatedAt: nowMs - 2000,
       },
       stale: {
         driverId: "stale",
@@ -56,6 +58,7 @@ test("candidate selection keeps fresh matching nearby drivers sorted", () => {
         latitude: 4.852,
         longitude: 31.583,
         updatedAt: nowMs - PRESENCE_FRESH_MS - 1,
+        gpsUpdatedAt: nowMs - PRESENCE_FRESH_MS - 1,
       },
       wrongType: {
         driverId: "wrongType",
@@ -64,6 +67,7 @@ test("candidate selection keeps fresh matching nearby drivers sorted", () => {
         latitude: 4.852,
         longitude: 31.583,
         updatedAt: nowMs - 1000,
+        gpsUpdatedAt: nowMs - 1000,
       },
       offline: {
         driverId: "offline",
@@ -72,6 +76,7 @@ test("candidate selection keeps fresh matching nearby drivers sorted", () => {
         latitude: 4.852,
         longitude: 31.583,
         updatedAt: nowMs - 1000,
+        gpsUpdatedAt: nowMs - 1000,
       },
     },
   });
@@ -101,6 +106,7 @@ test("Boda presence is prioritised before profile verification", () => {
         latitude: 4.8518,
         longitude: 31.5826,
         updatedAt: nowMs - 1000,
+        gpsUpdatedAt: nowMs - 1000,
       },
       compatibleBoda: {
         online: true,
@@ -108,6 +114,7 @@ test("Boda presence is prioritised before profile verification", () => {
         latitude: 4.853,
         longitude: 31.584,
         lastUpdated: nowMs - 1200,
+        gpsUpdatedAt: nowMs - 1200,
       },
       secondCar: {
         isOnline: true,
@@ -115,6 +122,7 @@ test("Boda presence is prioritised before profile verification", () => {
         latitude: 4.852,
         longitude: 31.583,
         updatedAt: nowMs - 900,
+        gpsUpdatedAt: nowMs - 900,
       },
     },
   });
@@ -156,6 +164,7 @@ test("acceptance requires current online and unassigned presence", () => {
     isOnline: true,
     vehicleType: "Car",
     updatedAt: nowMs - 1000,
+    gpsUpdatedAt: nowMs - 1000,
   };
 
   assert.equal(
@@ -282,6 +291,7 @@ test("dispatch skips unapproved and busy drivers before applying offer limit", (
     driverId: `driver-${index + 1}`,
     distanceToPickupMeters: (index + 1) * 100,
     updatedAt: 1_800_000_000_000 - index,
+    gpsUpdatedAt: 1_800_000_000_000 - index,
   }));
   const profilesByDriverId = Object.fromEntries(
     presenceCandidates.map((candidate, index) => [
@@ -300,7 +310,7 @@ test("dispatch skips unapproved and busy drivers before applying offer limit", (
       busyDriverIds: ["driver-6"],
       requiredVehicleType: "standard",
     }).map((candidate) => candidate.driverId),
-    ["driver-7", "driver-8"],
+    ["driver-7"],
   );
 });
 
@@ -318,6 +328,7 @@ test("equal-distance candidates prefer fresher presence deterministically", () =
         latitude: pickup.latitude,
         longitude: pickup.longitude,
         updatedAt: 1_799_999_999_000,
+        gpsUpdatedAt: 1_799_999_999_000,
       },
       newer: {
         driverId: "newer",
@@ -326,6 +337,7 @@ test("equal-distance candidates prefer fresher presence deterministically", () =
         latitude: pickup.latitude,
         longitude: pickup.longitude,
         updatedAt: 1_799_999_999_500,
+        gpsUpdatedAt: 1_799_999_999_500,
       },
     },
   });
@@ -471,7 +483,7 @@ test("ride ids are validated before callable actions", () => {
 
 test("acceptance tolerates bounded cross-service clock skew only", () => {
   const nowMs = 1800000000000;
-  const presence = { driverId: "d", isOnline: true, updatedAt: nowMs + 2000 };
+  const presence = { driverId: "d", isOnline: true, updatedAt: nowMs + 2000, gpsUpdatedAt: nowMs + 2000 };
   assert.equal(presenceAllowsAcceptance({ presence, driverId: "d", nowMs }), true);
   assert.equal(presenceAllowsAcceptance({ presence: { ...presence, updatedAt: nowMs + 6000 }, driverId: "d", nowMs }), false);
 });
@@ -486,4 +498,12 @@ test("old assignment is releasable only for the same driver and a terminal ride"
     assert.equal(completedDriverAssignment({ driverId: "d", status }, "d"), false);
   }
   assert.equal(completedDriverAssignment(undefined, "d"), false);
+});
+
+
+test("a healthy heartbeat does not resurrect stale GPS from a new client", () => {
+  const nowMs = 100000;
+  const presence = { driverId: "d", isOnline: true, updatedAt: nowMs, gpsUpdatedAt: 1000 };
+  assert.equal(presenceAllowsAcceptance({ presence, driverId: "d", nowMs }), false);
+  assert.equal(presenceAllowsAcceptance({ presence: { ...presence, gpsUpdatedAt: nowMs }, driverId: "d", nowMs }), true);
 });

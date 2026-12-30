@@ -18,6 +18,7 @@
 
         <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="alpha_ride_alerts_luxe_v2" />
         <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_notification" />
+        <meta-data android:name="com.alpharide.places.API_KEY" android:value="${ALPHA_PLACES_KEY}" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -58,3 +59,4 @@
     </queries>
 
 </manifest>
+

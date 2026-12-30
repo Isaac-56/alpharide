@@ -1,3 +1,4 @@
+import '../services/whatsapp_auth_service.dart';
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -10,11 +11,13 @@ import '../services/session_service.dart';
 class OTPScreen extends StatefulWidget {
   final String phoneNumber;
   final String verificationId;
+  final Future<String> Function(String)? requestCode;
 
   const OTPScreen({
     super.key,
     required this.phoneNumber,
     required this.verificationId,
+    this.requestCode,
   });
 
   @override
@@ -23,7 +26,7 @@ class OTPScreen extends StatefulWidget {
 
 class _OTPScreenState extends State<OTPScreen>
     with SingleTickerProviderStateMixin {
-  final FirebaseAuth _auth = FirebaseAuth.instance;
+  late final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirestoreService _firestore = FirestoreService();
 
   final TextEditingController _controller = TextEditingController();
@@ -49,6 +52,7 @@ class _OTPScreenState extends State<OTPScreen>
 
   String _otp = '';
   bool _verifying = false;
+  String? _deliveryError;
 
   @override
   void initState() {
@@ -106,11 +110,15 @@ class _OTPScreenState extends State<OTPScreen>
       ),
     );
 
-    _startTimer();
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _openKeyboard();
-    });
+    if (_verificationId.isEmpty) {
+      _secondsRemaining.value = 0;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _resendOTP();
+      });
+    } else {
+      _startTimer();
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openKeyboard());
+    }
   }
 
   @override
@@ -124,7 +132,7 @@ class _OTPScreenState extends State<OTPScreen>
   }
 
   void _openKeyboard() {
-    if (!mounted) return;
+    if (!mounted || _verificationId.isEmpty || _verifying) return;
 
     _focusNode.requestFocus();
 
@@ -200,7 +208,7 @@ class _OTPScreenState extends State<OTPScreen>
   }
 
   Future<void> _verifyOTP() async {
-    if (_verifying) return;
+    if (_verifying || _verificationId.isEmpty) return;
 
     FocusScope.of(context).unfocus();
 
@@ -218,25 +226,25 @@ class _OTPScreenState extends State<OTPScreen>
     });
 
     try {
-      final PhoneAuthCredential credential = PhoneAuthProvider.credential(
-        verificationId: _verificationId,
-        smsCode: _otp,
-      );
+      final customToken = await WhatsAppAuthService()
+          .verifyCode(_verificationId, _otp);
 
       SessionService.instance.beginSignIn();
 
       try {
         final UserCredential result =
-            await _auth.signInWithCredential(credential);
+            await _auth.signInWithCustomToken(customToken);
         final User? user = result.user;
 
         if (user == null) {
           throw StateError('Firebase did not return a signed-in user.');
         }
 
+        await user.getIdToken(true);
         await SessionService.instance.activateSession(user);
       } catch (_) {
         SessionService.instance.cancelSignIn();
+        await _auth.signOut();
         rethrow;
       }
 
@@ -289,106 +297,27 @@ class _OTPScreenState extends State<OTPScreen>
   }
 
   Future<void> _resendOTP() async {
-    if (_secondsRemaining.value != 0 || _verifying) {
-      return;
-    }
-
-    _startTimer();
-
+    if (_secondsRemaining.value != 0 || _verifying) return;
+    setState(() { _verifying = true; _deliveryError = null; });
     try {
-      await _auth.verifyPhoneNumber(
-        phoneNumber: widget.phoneNumber,
-        verificationCompleted: (
-          PhoneAuthCredential credential,
-        ) async {
-          try {
-            SessionService.instance.beginSignIn();
-
-            try {
-              final UserCredential result =
-                  await _auth.signInWithCredential(credential);
-              final User? user = result.user;
-
-              if (user == null) {
-                throw StateError('Firebase did not return a signed-in user.');
-              }
-
-              await SessionService.instance.activateSession(user);
-            } catch (_) {
-              SessionService.instance.cancelSignIn();
-              rethrow;
-            }
-          } on FirebaseAuthException catch (error) {
-            if (!mounted) return;
-
-            _secondsRemaining.value = 0;
-
-            _showError(
-              error.message ?? 'Automatic verification failed.',
-            );
-          }
-        },
-        verificationFailed: (
-          FirebaseAuthException error,
-        ) {
-          if (!mounted) return;
-
-          _timer?.cancel();
-          _secondsRemaining.value = 0;
-
-          _showError(
-            error.message ?? 'Unable to resend the verification code.',
-          );
-        },
-        codeSent: (
-          String verificationId,
-          int? resendToken,
-        ) {
-          if (!mounted) return;
-
-          setState(() {
-            _verificationId = verificationId;
-          });
-
-          final ScaffoldMessengerState messenger =
-              ScaffoldMessenger.of(context);
-
-          messenger
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(
-                content: const Text(
-                  'A new verification code was sent.',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                backgroundColor: textColor,
-                behavior: SnackBarBehavior.floating,
-                margin: const EdgeInsets.all(20),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-            );
-        },
-        codeAutoRetrievalTimeout: (
-          String verificationId,
-        ) {
-          _verificationId = verificationId;
-        },
-      );
-    } catch (error) {
+      final id = await (widget.requestCode?.call(widget.phoneNumber) ??
+          WhatsAppAuthService().requestCode(widget.phoneNumber, 'passenger'));
       if (!mounted) return;
-
-      _timer?.cancel();
-      _secondsRemaining.value = 0;
-
-      _showError(
-        'Unable to resend the code. Please try again.',
-      );
+      setState(() {
+        _verificationId = id;
+        _otp = '';
+        _controller.clear();
+      });
+      _startTimer();
+    } on FirebaseAuthException catch (error) {
+      if (mounted) setState(() => _deliveryError = error.message ?? 'Unable to send the WhatsApp code.');
+    } catch (_) {
+      if (mounted) setState(() => _deliveryError = 'Unable to send the WhatsApp code. Try again.');
+    } finally {
+      if (mounted) {
+        setState(() => _verifying = false);
+        if (_verificationId.isNotEmpty && _deliveryError == null) _openKeyboard();
+      }
     }
   }
 
@@ -479,7 +408,11 @@ class _OTPScreenState extends State<OTPScreen>
         return Column(
           children: [
             Text(
-              secondsRemaining == 0
+              _deliveryError != null
+                  ? _deliveryError!
+                  : _verificationId.isEmpty
+                  ? 'Requesting your WhatsApp code…'
+                  : secondsRemaining == 0
                   ? 'Didn’t receive the code?'
                   : 'Request a new code in '
                       '${_formatTimer(secondsRemaining)}',
@@ -503,7 +436,7 @@ class _OTPScreenState extends State<OTPScreen>
                 ),
               ),
               child: Text(
-                'Resend code',
+                _verificationId.isEmpty ? 'Retry sending code' : 'Resend code',
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w700,
@@ -523,7 +456,9 @@ class _OTPScreenState extends State<OTPScreen>
   Widget build(BuildContext context) {
     final bool keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
 
-    return Scaffold(
+    return PopScope(
+      canPop: !_verifying,
+      child: Scaffold(
       resizeToAvoidBottomInset: true,
       backgroundColor: Colors.white,
       body: SafeArea(
@@ -604,7 +539,7 @@ class _OTPScreenState extends State<OTPScreen>
                             shape: BoxShape.circle,
                           ),
                           child: const Icon(
-                            Icons.sms_outlined,
+                            Icons.chat_outlined,
                             size: 50,
                             color: textColor,
                           ),
@@ -634,8 +569,8 @@ class _OTPScreenState extends State<OTPScreen>
                           letterSpacing: -0.1,
                         ),
                         children: [
-                          const TextSpan(
-                            text: 'Enter the six-digit code sent to\n',
+                          TextSpan(
+                            text: _verificationId.isEmpty ? 'WhatsApp verification for\n' : 'Enter the six-digit code sent on WhatsApp to\n',
                           ),
                           TextSpan(
                             text: widget.phoneNumber,
@@ -660,7 +595,8 @@ class _OTPScreenState extends State<OTPScreen>
                         child: TextField(
                           controller: _controller,
                           focusNode: _focusNode,
-                          autofocus: true,
+                          autofocus: _verificationId.isNotEmpty,
+                          enabled: _verificationId.isNotEmpty && !_verifying,
                           showCursor: false,
                           enableInteractiveSelection: false,
                           keyboardType: TextInputType.number,
@@ -707,7 +643,7 @@ class _OTPScreenState extends State<OTPScreen>
                       width: double.infinity,
                       height: 56,
                       child: ElevatedButton(
-                        onPressed: _verifying ? null : _verifyOTP,
+                        onPressed: _verifying || _verificationId.isEmpty ? null : _verifyOTP,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: primaryColor,
                           foregroundColor: Colors.black,
@@ -748,6 +684,7 @@ class _OTPScreenState extends State<OTPScreen>
             );
           },
         ),
+      ),
       ),
     );
   }

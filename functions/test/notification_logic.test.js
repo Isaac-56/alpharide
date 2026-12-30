@@ -58,7 +58,7 @@ test("every vehicle category uses the approved Alpha Luxe request sound", () => 
     const message = buildRideOfferMessage({ token: "driver-token-that-is-long-enough",
       rideId: "ride-test", rideOptionId, pickupAddress: "Pickup", estimatedFare: 1000, currencyCode: "SSP" });
     assert.equal(message.android.notification.sound, "alpha_luxe");
-    assert.equal(message.android.notification.channelId, "alpha_ride_alerts_luxe_v2");
+    assert.equal(message.android.notification.channelId, "alpha_driver_requests_v3");
     assert.equal(message.apns.payload.aps.sound, "alpha_luxe.wav");
   }
 });
@@ -91,4 +91,11 @@ test("reissued offers have distinct alert identities, repeated delivery of one r
   assert.equal(retry.data.eventId, buildRideOfferMessage({ ...args, dispatchRound: 2 }).data.eventId);
   assert.equal(retry.android.notification.tag, retry.data.eventId);
   assert.equal(retry.android.ttl, 30000);
+});
+
+test("ride push hides pickup and fare and cannot outlive the offer", () => {
+  const message = buildRideOfferMessage({token: "driver-token-that-is-long-enough", rideId: "ride", rideOptionId: "boda", pickupAddress: "private pickup", estimatedFare: 1000, remainingMs: 1234});
+  assert.equal(message.android.ttl, 1234);
+  assert.equal(message.android.notification.visibility, "private");
+  assert.ok(!JSON.stringify(message).includes("private pickup"));
 });

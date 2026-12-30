@@ -152,6 +152,7 @@ function ridePayload(document, nowMillis = Date.now()) {
     receiptNumber: text(data.receiptNumber),
     currencyCode: text(data.currencyCode) || "SSP",
     routeDistanceMeters: number(data.routeDistanceMeters),
+    actualDistanceMeters: Number.isFinite(data.actualDistanceMeters) ? data.actualDistanceMeters : null,
     requestedAtMillis: millis(data.requestedAt),
     updatedAtMillis: millis(data.updatedAt),
     completedAtMillis: millis(data.completedAt),
@@ -460,6 +461,7 @@ exports.adminListReceipts = callable(async (request) => {
         destinationAddress: text(destination.address),
         paymentMethod: text(data.paymentMethod),
         finalFare: number(data.finalFare),
+        actualDistanceMeters: Number.isFinite(data.actualDistanceMeters) ? data.actualDistanceMeters : null,
         waitingCharge: number(data.waitingCharge),
         platformFee: number(data.platformFee),
         driverNetFare: number(data.driverNetFare),
@@ -498,6 +500,9 @@ exports.adminListAdminActivity = callable(async (request) => {
     }
     if (action === "wallet_top_up") summary = `+${number(data.amount).toLocaleString("en-US")} SSP · ${text(data.reference) || "No reference"}`;
     if (action === "wallet_status") summary = `${text(data.previousStatus) || "active"} → ${text(data.status)}`;
+    if (action === "account_wallet_cleared") summary = `${number(data.balanceBefore).toLocaleString("en-US")} → 0 ${text(data.currencyCode) || "SSP"} · ${text(data.note)}`;
+    if (action === "account_deleted") summary = `${text(data.role)} account deleted; phone released for registration`;
+    if (action === "test_data_reset") summary = text(data.note) || "Test users and activity reset; staff and settings retained";
     if (action === "commission_rate") summary = `${number(data.previousCommissionBps) / 100}% → ${number(data.commissionBps) / 100}%`;
     if (action === "business_settings") summary = "Category fares, commission and exchange rates updated";
     if (action === "active_ride_cancelled") {
@@ -506,10 +511,10 @@ exports.adminListAdminActivity = callable(async (request) => {
     return {
       activityId: document.id,
       action,
-      driverId: text(data.driverId),
+      driverId: text(data.driverId) || text(data.targetId),
       driverName: names.get(text(data.driverId)) || "",
       summary,
-      administratorEmail: text(data.administratorEmail),
+      administratorEmail: text(data.administratorEmail) || text(data.administratorUid) || text(data.actorId),
       createdAtMillis: millis(data.createdAt),
     };
   });
@@ -773,6 +778,7 @@ exports.adminGetCommissionDetails = callable(async (request) => {
         pickupAddress: text(data.pickup?.address), destinationAddress: text(data.destination?.address),
         finalFare: number(data.finalFare), platformFee: number(data.platformFee), driverNetFare: number(data.driverNetFare),
         paymentMethod: text(data.paymentMethod), routeDistanceMeters: number(data.routeDistanceMeters),
+    actualDistanceMeters: Number.isFinite(data.actualDistanceMeters) ? data.actualDistanceMeters : null,
         waitingCharge: number(data.waitingCharge), completedAtMillis: millis(data.completedAt), currencyCode: text(data.currencyCode) || "SSP",
       };
     }),
@@ -804,6 +810,8 @@ exports.adminListPassengers = callable(async (request) => {
   });
   return { passengers, nextCursor: snapshot.docs.length > limit ? page.at(-1).id : null };
 }, "Passenger accounts could not be loaded. Try again.");
+
+
 
 
 

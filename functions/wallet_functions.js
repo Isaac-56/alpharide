@@ -334,11 +334,112 @@ exports.adminGetDriverReview = callable(async (request) => {
   };
 }, "The driver review information could not be loaded.");
 
+const { sanitizeProof, referenceKey, validateRequestId, MAX_PROOF_BYTES } = require("./top_up_logic");
+const topUpRef = id => db.collection("driver_top_up_requests").doc(validateRequestId(id));
+const topUpFile = (driverId, id) => getStorage().bucket().file(`drivers/${driverId}/top_up_proofs/${id}`);
+
+exports.submitDriverTopUp = callable(async request => {
+  const driverId = requireUid(request);
+  const amount = normalizeTopUpAmount(request.data?.amount);
+  const paymentReference = cleanText(request.data?.paymentReference, "paymentReference", 80);
+  const id = referenceKey(paymentReference);
+  const proof = await sanitizeProof(request.data?.proof);
+  const ref = topUpRef(id);
+  const profileRef = db.collection("drivers").doc(driverId);
+  const profile = await profileRef.get();
+  if (!profile.exists || profile.get("accountDeleting") === true) {
+    throw new HttpsError("permission-denied", "An active driver account is required.");
+  }
+  const prior = await ref.get();
+  if (prior.exists) {
+    if (prior.get("driverId") !== driverId || prior.get("proofDigest") !== proof.digest ||
+        prior.get("amount") !== amount) throw new HttpsError("already-exists", "This payment reference was already submitted.");
+    return { requestId: id, status: prior.get("status") };
+  }
+  // Immutable private object: identical retries cannot overwrite an existing proof.
+  const file = topUpFile(driverId, id);
+  try {
+    await file.save(proof.bytes, { resumable: false, contentType: proof.contentType,
+      metadata: { metadata: { proofDigest: proof.digest } }, preconditionOpts: { ifGenerationMatch: 0 } });
+  } catch (error) {
+    if (Number(error.code) !== 412) throw error;
+    const [metadata] = await file.getMetadata();
+    if (metadata.metadata?.proofDigest !== proof.digest) throw new HttpsError("already-exists", "This reference already has a different image.");
+  }
+  const digestRef = db.collection("driver_top_up_proof_keys").doc(proof.digest);
+  const status = await db.runTransaction(async tx => {
+    const [existing, currentProfile, digest] = await Promise.all([tx.get(ref), tx.get(profileRef), tx.get(digestRef)]);
+    if (!currentProfile.exists || currentProfile.get("accountDeleting") === true) throw new HttpsError("permission-denied", "Driver account is unavailable.");
+    if (existing.exists) {
+      if (existing.get("driverId") !== driverId || existing.get("proofDigest") !== proof.digest ||
+          existing.get("amount") !== amount) throw new HttpsError("already-exists", "This payment reference was already submitted.");
+      return existing.get("status");
+    }
+    if (digest.exists) throw new HttpsError("already-exists", "This payment image was already submitted.");
+    tx.create(digestRef, { requestId: id, driverId, createdAt: FieldValue.serverTimestamp() });
+    tx.create(ref, { driverId, amount, paymentReference, proofDigest: proof.digest,
+      contentType: proof.contentType, status: "pending", createdAt: FieldValue.serverTimestamp(),
+      driverName: `${currentProfile.get("firstName") ?? ""} ${currentProfile.get("lastName") ?? ""}`.trim() });
+    return "pending";
+  });
+  return { requestId: id, status };
+}, "Unable to submit payment proof.");
+
+function topUpPayload(doc) {
+  const data = doc.data();
+  return { requestId: doc.id, driverId: data.driverId, driverName: data.driverName,
+    amount: data.amount, paymentReference: data.paymentReference, status: data.status,
+    hasProof: Boolean(data.proofDigest), createdAtMillis: timestampMillis(data.createdAt),
+    rejectionReason: data.rejectionReason ?? "" };
+}
+exports.listDriverTopUps = callable(async request => {
+  const driverId = requireUid(request);
+  const snap = await db.collection("driver_top_up_requests").where("driverId", "==", driverId).limit(100).get();
+  return { requests: snap.docs.map(topUpPayload).sort((a,b) => b.createdAtMillis - a.createdAtMillis) };
+}, "Unable to load top-up requests.");
+exports.adminListDriverTopUps = callable(async request => {
+  requireAdmin(request);
+  const collection = db.collection("driver_top_up_requests");
+  const [pending, recent] = await Promise.all([
+    collection.where("status", "==", "pending").limit(200).get(),
+    collection.orderBy("createdAt", "desc").limit(100).get(),
+  ]);
+  const docs = new Map([...pending.docs, ...recent.docs].map(doc => [doc.id, doc]));
+  return { requests: [...docs.values()].map(topUpPayload).sort((a,b) => b.createdAtMillis - a.createdAtMillis) };
+}, "Unable to load top-up requests.");
+exports.adminGetTopUpProof = callable(async request => {
+  requireAdmin(request);
+  const id = validateRequestId(request.data?.requestId);
+  const snap = await topUpRef(id).get();
+  if (!snap.exists) throw new HttpsError("not-found", "Top-up request not found.");
+  const [bytes] = await topUpFile(snap.get("driverId"), id).download();
+  if (bytes.length > MAX_PROOF_BYTES) throw new HttpsError("failed-precondition", "Payment image exceeds the allowed size.");
+  return { contentType: snap.get("contentType"), base64: bytes.toString("base64") };
+}, "Unable to load payment proof.");
+exports.adminRejectDriverTopUp = callable(async request => {
+  const administrator = requireAdmin(request);
+  const ref = topUpRef(request.data?.requestId);
+  const reason = cleanText(request.data?.reason, "reason", 240);
+  if (!reason) throw new TypeError("A rejection reason is required.");
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new HttpsError("not-found", "Top-up request not found.");
+    if (snap.get("status") !== "pending") throw new HttpsError("failed-precondition", "This request has already been reviewed.");
+    tx.update(ref, { status: "rejected", rejectionReason: reason, reviewedAt: FieldValue.serverTimestamp(), administratorUid: administrator.uid });
+    tx.create(db.collection("admin_audit_log").doc(), { action: "wallet_top_up_rejected", driverId: snap.get("driverId"),
+      requestId: ref.id, reason, administratorUid: administrator.uid, createdAt: FieldValue.serverTimestamp() });
+  });
+  return { status: "rejected" };
+}, "Unable to reject the top-up request.");
+
 exports.adminCreditDriverWallet = callable(async (request) => {
   const administrator = requireAdmin(request);
-  const driverId = await resolveDriverId(request.data);
-  const amount = normalizeTopUpAmount(request.data?.amount);
-  const note = cleanText(request.data?.note, "note", 240);
+  const approvalRef = request.data?.topUpRequestId ? topUpRef(request.data.topUpRequestId) : null;
+  const approval = approvalRef ? await approvalRef.get() : null;
+  if (approvalRef && !approval?.exists) throw new HttpsError("not-found", "Top-up request not found.");
+  const driverId = approval ? approval.get("driverId") : await resolveDriverId(request.data);
+  const amount = normalizeTopUpAmount(approval ? approval.get("amount") : request.data?.amount);
+  const note = approval ? `Payment reference: ${approval.get("paymentReference")}` : cleanText(request.data?.note, "note", 240);
   const profileRef = db.collection("drivers").doc(driverId);
   const walletRef = walletReference(driverId);
   const transactionRef = walletRef.collection("transactions").doc();
@@ -351,11 +452,24 @@ exports.adminCreditDriverWallet = callable(async (request) => {
       transaction.get(profileRef),
       transaction.get(walletRef),
     ]);
+    if (approvalRef) {
+      const current = await transaction.get(approvalRef);
+      if (!current.exists || current.get("status") !== "pending" ||
+          current.get("driverId") !== driverId || current.get("amount") !== amount) {
+        throw new HttpsError("failed-precondition", "This top-up has already been reviewed.");
+      }
+      transaction.update(approvalRef, { status: "approved", transactionId: transactionRef.id,
+        reviewedAt: FieldValue.serverTimestamp(), administratorUid: administrator.uid });
+    }
     if (!profileSnapshot.exists) {
       throw new HttpsError(
         "not-found",
         "This account does not have an Alpha Plus driver profile.",
       );
+    }
+
+    if (profileSnapshot.data()?.accountDeleting === true) {
+      throw new HttpsError("failed-precondition", "Account deletion is in progress. The wallet cannot be recharged.");
     }
 
     const before = walletState(walletSnapshot.exists ? walletSnapshot.data() : {});
@@ -485,6 +599,9 @@ exports.adminSetDriverWalletStatus = callable(async (request) => {
 
   await db.runTransaction(async (transaction) => {
     const walletSnapshot = await transaction.get(walletRef);
+    if (walletSnapshot.data()?.accountDeleting === true) {
+      throw new HttpsError("failed-precondition", "Account deletion is in progress. Wallet access cannot be changed.");
+    }
     const before = walletState(walletSnapshot.exists ? walletSnapshot.data() : {});
     const after = walletState({ ...before, status });
     const now = FieldValue.serverTimestamp();
@@ -665,6 +782,17 @@ exports.adminSetDriverReviewStatus = callable(async (request) => {
       reviewedBy: administrator.uid,
       updatedAt: now,
     });
+    // The photo passed the same transaction's readiness checks. Keep its
+    // final decision consistent with the account approved by the reviewer.
+    if (reviewStatus === "approved") {
+      transaction.update(photoCheckRef, {
+        status: "approved",
+        reviewerMessage: note,
+        reviewedAt: now,
+        reviewedBy: administrator.uid,
+        updatedAt: now,
+      });
+    }
     transaction.create(auditRef, {
       action: "driver_review_status",
       driverId,
@@ -697,6 +825,7 @@ exports.adminListWalletTransactions = callable(async (request) => {
         transactionId: document.id,
         type: data.type ?? "",
         amount: data.amount ?? 0,
+        adjustment: data.adjustment ?? null,
         balanceBefore: data.balanceBefore ?? 0,
         balanceAfter: data.balanceAfter ?? 0,
         currencyCode: data.currencyCode ?? "SSP",
@@ -719,4 +848,6 @@ exports.adminGetDriverDocument = callable(
   createAdminDocumentLoader({ requireAdmin, db, storage: getStorage(), HttpsError }),
   "The driver document could not be loaded. Try again.",
 );
+
+
 

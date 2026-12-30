@@ -1,25 +1,23 @@
 "use strict";
 
 const { randomUUID } = require("node:crypto");
+const { releaseTerminalDriverLock } = require("./driver_availability_recovery");
 const {
-  DISPATCH_ALGORITHM_VERSION, DISPATCH_RADIUS_METERS, MAX_DRIVER_OFFERS, OFFER_WINDOW_MS,
-  selectPresenceCandidates, profileAllowsDispatch,
+  DISPATCH_ALGORITHM_VERSION, DISPATCH_RADIUS_METERS, MAX_DRIVER_OFFERS, OFFER_WINDOW_MS, SEARCH_WINDOW_MS, DISPATCH_RADIUS_STEPS,
+  selectPresenceCandidates, profileAllowsDispatch, presenceAllowsAcceptance, presenceIsWithinPickupRadius,
 } = require("./dispatch_logic");
 const { walletRideEligibility, estimatedPlatformFee } = require("./wallet_logic");
 const { PLATFORM_COMMISSION_BPS } = require("./accounting_logic");
 
-const SEARCH_WINDOW_MS = 180000;
 const NO_CANDIDATE_RETRY_MS = 3000;
 const LEASE_MS = 45000;
-const UNANSWERED_RETRY_COOLDOWN_MS = 60000;
-const REJECTED_RETRY_COOLDOWN_MS = 60000;
-const MAX_OFFERS_PER_DRIVER = 3;
 const searching = (status) => status === "requested" || status === "offered";
 const ids = (value) => Array.isArray(value)
   ? [...new Set(value.filter((id) => typeof id === "string" && id && !id.includes("/")))] : [];
 const millis = (value) => typeof value?.toMillis === "function" ? value.toMillis() : null;
 
 function createDispatchEngine({ db, realtimeDb, Timestamp, FieldValue, sendPush, logger, clock = Date.now }) {
+  const reservationRef = (driverId) => db.collection("driver_dispatch_reservations").doc(driverId);
   const offerRef = (driverId, rideId) => db.collection("driver_ride_offers").doc(driverId).collection("offers").doc(rideId);
 
   async function dispatchRide({ rideId }) {
@@ -64,18 +62,8 @@ function createDispatchEngine({ db, realtimeDb, Timestamp, FieldValue, sendPush,
     const lastOffers = ride.driverLastOfferAtMs ?? {};
     const offerCounts = ride.driverOfferCounts ?? {};
     const rejected = new Set(ids(ride.rejectedDriverIds));
-    const lastRejections = ride.driverLastRejectedAtMs ?? {};
-    const excluded = new Set();
-    for (const driverId of new Set([...attempted, ...previousIds, ...rejected])) {
-      // Use a stable fallback for legacy rides; polling must not restart cooldown.
-      const lastOffer = Number(lastOffers[driverId]) || millis(ride.requestedAt) || nowMs;
-      const count = Number(offerCounts[driverId]) || 1;
-      const rejectionAt = rejected.has(driverId)
-        ? Number(lastRejections[driverId]) || lastOffer : 0;
-      const retryAt = Math.max(lastOffer + UNANSWERED_RETRY_COOLDOWN_MS,
-        rejectionAt ? rejectionAt + REJECTED_RETRY_COOLDOWN_MS : 0);
-      if (count >= MAX_OFFERS_PER_DRIVER || nowMs < retryAt) excluded.add(driverId);
-    }
+    // An offer is single-use for this ride, including explicit rejection and timeout.
+    const excluded = new Set([...attempted, ...previousIds, ...rejected]);
     try {
       const latitudeRadius = DISPATCH_RADIUS_METERS / 6371000 * 180 / Math.PI;
       const presence = await realtimeDb.ref("driver_locations").orderByChild("latitude")
@@ -89,55 +77,37 @@ function createDispatchEngine({ db, realtimeDb, Timestamp, FieldValue, sendPush,
       const nearby = selectPresenceCandidates({ presenceMap: availableView,
         pickup: ride.pickup, requiredVehicleType: ride.requiredVehicleType,
         nowMs: clock(), limit: Number.MAX_SAFE_INTEGER, excludedDriverIds: [...excluded] });
-      async function releaseTerminalLock(driverId, initialLock) {
-        const currentPresence = presenceMap[driverId];
-        const previousRideId = currentPresence?.activeRideId || initialLock.get("rideId");
-        if (!previousRideId) return !initialLock.exists;
-        if (typeof previousRideId !== "string" || previousRideId.includes("/")) return false;
-        const previousRideRef = db.collection("rides").doc(previousRideId);
-        const lockRef = db.collection("active_driver_rides").doc(driverId);
-        const released = await db.runTransaction(async (tx) => {
-          const previousRide = await tx.get(previousRideRef);
-          const lock = await tx.get(lockRef);
-          if (!previousRide.exists || previousRide.get("driverId") !== driverId ||
-              !["completed", "cancelled", "expired"].includes(previousRide.get("status")) ||
-              (lock.exists && lock.get("rideId") !== previousRideId)) return false;
-          if (lock.exists) tx.delete(lockRef);
-          return true;
-        });
-        if (!released) return false;
-        const result = await realtimeDb.ref(`driver_locations/${driverId}`).transaction((current) => {
-          if (!current || current.activeRideId !== previousRideId) return;
-          const next = { ...current };
-          delete next.activeRideId;
-          return next;
-        });
-        // Use the committed value: a newer trip/session may have replaced it.
-        if (result.committed) presenceMap[driverId] = result.snapshot.val();
-        return true;
+      async function releaseTerminalLock(driverId, initialLock, initialReservation) {
+        return releaseTerminalDriverLock({ db, realtimeDb, driverId,
+          presence: presenceMap[driverId], initialLock, initialReservation: (millis(initialReservation?.get("expiresAt")) ?? 0) > clock() ? initialReservation : null });
       }
-      // Reach the rest of the eligible fleet before repeating nearby drivers.
-      // Stable sorting retains distance/category ordering within each attempt count.
+      // Rank the compatible fleet by distance, with a deterministic tie-break.
       const candidates = nearby.sort((a, b) =>
-        (Number(offerCounts[a.driverId]) || (attempted.includes(a.driverId) ? 1 : 0)) -
-        (Number(offerCounts[b.driverId]) || (attempted.includes(b.driverId) ? 1 : 0)));
+        a.distanceToPickupMeters - b.distanceToPickupMeters ||
+        b.updatedAt - a.updatedAt || a.driverId.localeCompare(b.driverId));
       const verified = [];
       const exclusionCounts = { busy: 0, unapprovedOrWrongVehicle: 0, wallet: 0 };
       let scanned = 0;
       // Work outward in bounded reads; don't truncate before wallet eligibility.
-      for (let offset = 0; offset < candidates.length && verified.length < MAX_DRIVER_OFFERS; offset += 25) {
-        const chunk = candidates.slice(offset, offset + 25);
+      for (let offset = 0; offset < candidates.length && verified.length < MAX_DRIVER_OFFERS; offset += 20) {
+        const chunk = candidates.slice(offset, offset + 20);
         const refs = chunk.flatMap((candidate) => [
           db.collection("drivers").doc(candidate.driverId),
           db.collection("active_driver_rides").doc(candidate.driverId),
           db.collection("driver_wallets").doc(candidate.driverId),
+          reservationRef(candidate.driverId),
         ]);
         const snapshots = await db.getAll(...refs);
         const available = await Promise.all(chunk.map((candidate, index) =>
-          releaseTerminalLock(candidate.driverId, snapshots[index * 3 + 1])));
+          releaseTerminalLock(candidate.driverId, snapshots[index * 4 + 1], snapshots[index * 4 + 3])));
         for (const [index, candidate] of chunk.entries()) {
           scanned++;
-          const [profile, , wallet] = snapshots.slice(index * 3, index * 3 + 3);
+          const [profile, , wallet, reservation] = snapshots.slice(index * 4, index * 4 + 4);
+          if ((millis(reservation.get("expiresAt")) ?? 0) > clock() &&
+              (millis((await reservationRef(candidate.driverId).get()).get("expiresAt")) ?? 0) > clock()) {
+            exclusionCounts.busy++;
+            continue;
+          }
           if (!available[index]) { exclusionCounts.busy++; continue; }
           if (!profileAllowsDispatch(profile.data(), ride.requiredVehicleType)) {
             exclusionCounts.unapprovedOrWrongVehicle++; continue;
@@ -152,8 +122,18 @@ function createDispatchEngine({ db, realtimeDb, Timestamp, FieldValue, sendPush,
             continue;
           }
           verified.push(candidate);
+          if (verified.length >= 3) break;
         }
       }
+      // Recheck the leading candidates after the profile/wallet lookup; an
+      // offline transition must not be hidden by a stale fleet snapshot.
+      const fresh = await Promise.all(verified.map(async candidate => {
+        const snapshot = await realtimeDb.ref(`driver_locations/${candidate.driverId}`).get();
+        const presence = snapshot.exists() ? snapshot.val() : null;
+        return presenceAllowsAcceptance({ presence, driverId: candidate.driverId, nowMs: clock() }) &&
+          presenceIsWithinPickupRadius({ presence, pickup: ride.pickup, radiusMeters: DISPATCH_RADIUS_METERS });
+      }));
+      const ready = verified.filter((_, index) => fresh[index]);
       let offered = [];
       let publishedRound = 0;
       const result = await db.runTransaction(async (tx) => {
@@ -162,9 +142,27 @@ function createDispatchEngine({ db, realtimeDb, Timestamp, FieldValue, sendPush,
         if (!current.exists || !searching(current.get("status")) || current.get("dispatchLeaseToken") !== token) {
           return current.exists ? current.get("status") : "missing";
         }
-        const currentLocks = await Promise.all(verified.map((candidate) => tx.get(db.collection("active_driver_rides").doc(candidate.driverId))));
-        offered = verified.filter((_, index) => !currentLocks[index].exists).slice(0, MAX_DRIVER_OFFERS);
+        const currentLocks = await Promise.all(ready.map(async (candidate) => {
+          const driverId = candidate.driverId;
+          return Promise.all([
+            tx.get(db.collection("active_driver_rides").doc(driverId)),
+            tx.get(reservationRef(driverId)),
+            tx.get(db.collection("drivers").doc(driverId)),
+            tx.get(db.collection("driver_wallets").doc(driverId)),
+          ]);
+        }));
         const commitMs = clock();
+        offered = ready.filter((_, index) => {
+          const [lock, reservation, profile, wallet] = currentLocks[index];
+          try {
+            return !lock.exists &&
+              (millis(reservation.get("expiresAt")) ?? 0) <= commitMs &&
+              profileAllowsDispatch(profile.data(), ride.requiredVehicleType) &&
+              walletRideEligibility({ wallet: wallet.data() ?? {}, estimatedFare: ride.estimatedFare, commissionBps }).allowed;
+          } catch (_) {
+            return false;
+          }
+        }).slice(0, MAX_DRIVER_OFFERS);
         if (commitMs >= claim.deadline) {
           // Leave recovery due; the next attempt atomically expires the search.
           tx.update(rideRef, { dispatchLeaseUntil: null, offerExpiresAt: Timestamp.fromMillis(commitMs) });
@@ -173,11 +171,13 @@ function createDispatchEngine({ db, realtimeDb, Timestamp, FieldValue, sendPush,
         }
         const expiry = Timestamp.fromMillis(Math.min(claim.deadline, commitMs + (offered.length ? OFFER_WINDOW_MS : NO_CANDIDATE_RETRY_MS)));
         for (const driverId of previousIds) {
+          if (rejected.has(driverId)) continue;
           tx.set(offerRef(driverId, rideId), { status: "expired", respondedAt: FieldValue.serverTimestamp() }, { merge: true });
         }
         const round = (Number(current.get("dispatchRound")) || 0) + 1;
         publishedRound = round;
         for (const [index, candidate] of offered.entries()) {
+          tx.set(reservationRef(candidate.driverId), { rideId, dispatchRound: round, expiresAt: expiry });
           tx.set(offerRef(candidate.driverId, rideId), {
             schemaVersion: 1, rideId, driverId: candidate.driverId,
             passengerId: ride.passengerId, status: "pending",
@@ -207,6 +207,9 @@ function createDispatchEngine({ db, realtimeDb, Timestamp, FieldValue, sendPush,
           driverLastOfferAtMs: nextLastOffers, driverOfferCounts: nextOfferCounts,
           dispatchState: driverIds.length ? "offers_created" : "waiting_for_drivers",
           dispatchCandidateCount: driverIds.length, dispatchScannedCandidateCount: scanned,
+          dispatchSearchRadiusMeters: offered.length
+            ? DISPATCH_RADIUS_STEPS.find(radius => radius >= offered[0].distanceToPickupMeters) ?? DISPATCH_RADIUS_METERS
+            : DISPATCH_RADIUS_METERS,
           dispatchExclusionCounts: exclusionCounts,
           dispatchAlgorithmVersion: DISPATCH_ALGORITHM_VERSION,
           dispatchAttemptedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
@@ -237,8 +240,32 @@ function createDispatchEngine({ db, realtimeDb, Timestamp, FieldValue, sendPush,
       throw error;
     }
   }
-  return { dispatchRide };
+  async function releaseOfflineOffer(driverId) {
+    const presenceSnapshot = await realtimeDb.ref(`driver_locations/${driverId}`).get();
+    const presence = presenceSnapshot.exists() ? presenceSnapshot.val() : null;
+    if (presence?.isOnline === true || presence?.online === true) return false;
+    const reservation = reservationRef(driverId);
+    return db.runTransaction(async tx => {
+      const lock = await tx.get(reservation);
+      const rideId = lock.get("rideId");
+      if (!lock.exists || typeof rideId !== "string" || !rideId || rideId.includes("/")) return false;
+      const rideRef = db.collection("rides").doc(rideId);
+      const offer = offerRef(driverId, rideId);
+      const [ride, pending] = await Promise.all([tx.get(rideRef), tx.get(offer)]);
+      if (ride.get("status") !== "offered" || pending.get("status") !== "pending" ||
+          ride.get("dispatchRound") !== lock.get("dispatchRound") ||
+          pending.get("dispatchRound") !== lock.get("dispatchRound")) return false;
+      const now = FieldValue.serverTimestamp();
+      tx.update(offer, { status: "expired", respondedAt: now, expiryReason: "driver_offline" });
+      tx.delete(reservation);
+      tx.update(rideRef, { status: "requested", offeredDriverIds: [],
+        dispatchLeaseUntil: null, offerExpiresAt: Timestamp.fromMillis(clock()), updatedAt: now });
+      return true;
+    });
+  }
+  return { dispatchRide, releaseOfflineOffer };
 }
 module.exports = { createDispatchEngine, SEARCH_WINDOW_MS, NO_CANDIDATE_RETRY_MS };
+
 
 

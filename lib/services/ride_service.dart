@@ -20,6 +20,14 @@ class RideService {
   }) : _functions = functions,
        _firestore = firestore;
 
+  Future<void> warmBooking() async {
+    try {
+      await _functions.httpsCallable('createRide',
+        options: HttpsCallableOptions(timeout: const Duration(seconds: 10)))
+        .call<dynamic>(<String, bool>{'warmup': true});
+    } on Object { /* The real booking reports any failure. */ }
+  }
+
   Future<RideCreationResult> createRide({
     required String pickupAddress,
     required double pickupLatitude,
@@ -29,23 +37,30 @@ class RideService {
     required double destinationLongitude,
     required String rideOptionId,
     required String paymentMethod,
+    String? requestId,
+    String? pickupPlaceId,
+    String? destinationPlaceId,
   }) async {
     try {
-      final HttpsCallable callable = _functions.httpsCallable('createRide');
+      final HttpsCallable callable = _functions.httpsCallable('createRide',
+        options: HttpsCallableOptions(timeout: const Duration(seconds: 30)));
       final HttpsCallableResult<dynamic> result = await callable.call<dynamic>(
         <String, dynamic>{
           'pickup': <String, dynamic>{
             'address': pickupAddress,
+            if (pickupPlaceId != null) 'placeId': pickupPlaceId,
             'latitude': pickupLatitude,
             'longitude': pickupLongitude,
           },
           'destination': <String, dynamic>{
             'address': destinationAddress,
+            if (destinationPlaceId != null) 'placeId': destinationPlaceId,
             'latitude': destinationLatitude,
             'longitude': destinationLongitude,
           },
           'rideOptionId': rideOptionId,
           'paymentMethod': paymentMethod,
+          if (requestId != null) 'requestId': requestId,
         },
       );
 
@@ -82,9 +97,10 @@ class RideService {
     try {
       final HttpsCallable callable = _functions.httpsCallable(
         'getAssignedDriverPhoto',
+        options: HttpsCallableOptions(timeout: const Duration(seconds: 12)),
       );
       final HttpsCallableResult<dynamic> result = await callable.call<dynamic>(
-        <String, dynamic>{'rideId': rideId},
+        <String, dynamic>{'rideId': rideId, 'inlineOnly': true},
       );
       final Object? raw = result.data;
       if (raw is! Map) return null;
@@ -146,3 +162,5 @@ class RideService {
     );
   }
 }
+
+

@@ -83,7 +83,7 @@ function createPassengerPlaces({ db, apiKey, HttpsError, fetchImpl = fetch, cloc
     async search(request) {
       try {
         const uid = requireUid(request);
-        const query = validatePlaceSearchQuery(request.data?.query);
+        const query = validatePlaceSearchQuery(request.data?.query, 1);
         const { latitude, longitude } = request.data || {};
         if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
             latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
@@ -98,7 +98,7 @@ function createPassengerPlaces({ db, apiKey, HttpsError, fetchImpl = fetch, cloc
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Goog-FieldMask":
             "suggestions.placePrediction.placeId,suggestions.placePrediction.text,suggestions.placePrediction.structuredFormat" },
-          body: JSON.stringify({ input: query, sessionToken, languageCode: "en",
+          body: JSON.stringify({ input: query, sessionToken, languageCode: "en", includedRegionCodes: ["ss"],
             locationBias: { circle: { center: { latitude, longitude }, radius: 50000 } } }),
         });
         return { results: cache.set(cacheKey, parseGooglePlacePredictions(payload)) };
@@ -114,16 +114,24 @@ function createPassengerPlaces({ db, apiKey, HttpsError, fetchImpl = fetch, cloc
         const cached = cache.get(cacheKey);
         if (cached) return cached;
         const payload = await google(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}?sessionToken=${sessionToken}`, {
-          headers: { "X-Goog-FieldMask": "id,formattedAddress,location" },
+          headers: { "X-Goog-FieldMask": "id,formattedAddress,location,addressComponents" },
         });
+        const countries = (Array.isArray(payload?.addressComponents) ? payload.addressComponents : [])
+          .filter(component => component.types?.includes("country"))
+          .map(component => String(component.shortText ?? "").toUpperCase());
+        if (!countries.length || countries.some(code => code !== "SS")) {
+          throw new RangeError("Choose a verified location in South Sudan.");
+        }
         const place = parseGooglePlaceDetails(payload, placeId);
         if (place.latitude < -90 || place.latitude > 90 || place.longitude < -180 || place.longitude > 180) {
           throw new RangeError("This place has no valid map location.");
         }
-        return cache.set(cacheKey, place);
+        return cache.set(cacheKey, { ...place, countryCode: "SS" });
       } catch (error) { throw inputError(error); }
     },
   };
 }
 module.exports = { createPassengerPlaces };
+
+
 

@@ -16,6 +16,8 @@ import 'services/directions_service.dart';
 class OrderConfirmationScreen extends StatefulWidget {
   final String pickupAddress;
   final String destinationAddress;
+  final String? pickupPlaceId;
+  final String? destinationPlaceId;
   final LatLng pickupLocation;
   final LatLng destinationLocation;
   final List<LatLng> initialRoutePoints;
@@ -26,6 +28,8 @@ class OrderConfirmationScreen extends StatefulWidget {
     super.key,
     required this.pickupAddress,
     required this.destinationAddress,
+    this.pickupPlaceId,
+    this.destinationPlaceId,
     required this.pickupLocation,
     required this.destinationLocation,
     this.initialRoutePoints = const <LatLng>[],
@@ -50,6 +54,9 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
   late List<LatLng> _routePoints;
   bool _isRouteLoading = false;
   bool _isSubmittingRide = false;
+  final String _bookingRequestId = List.generate(
+    16, (_) => math.Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
   String? _routeError;
 
   bool get _isLiveBooking {
@@ -61,6 +68,7 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
   void initState() {
     super.initState();
     _routePoints = List<LatLng>.of(widget.initialRoutePoints);
+    unawaited(_rideService.warmBooking());
 
     if (_routePoints.length < 2) {
       _loadRoadRoute();
@@ -96,28 +104,6 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
     if (_routePoints.length < 2) return <Polyline>{};
 
     return <Polyline>{
-      Polyline(
-        polylineId: const PolylineId('route-preview-shadow'),
-        color: Colors.black.withValues(alpha: 0.28),
-        width: 15,
-        jointType: JointType.round,
-        startCap: Cap.roundCap,
-        endCap: Cap.roundCap,
-        geodesic: false,
-        zIndex: 1,
-        points: _routePoints,
-      ),
-      Polyline(
-        polylineId: const PolylineId('route-preview-edge'),
-        color: const Color(0xFF12300F),
-        width: 11,
-        jointType: JointType.round,
-        startCap: Cap.roundCap,
-        endCap: Cap.roundCap,
-        geodesic: false,
-        zIndex: 2,
-        points: _routePoints,
-      ),
       Polyline(
         polylineId: const PolylineId('route-preview'),
         color: primaryColor,
@@ -246,6 +232,8 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
     try {
       final RideCreationResult result = await _rideService.createRide(
         pickupAddress: widget.pickupAddress,
+        pickupPlaceId: widget.pickupPlaceId,
+        destinationPlaceId: widget.destinationPlaceId,
         pickupLatitude: widget.pickupLocation.latitude,
         pickupLongitude: widget.pickupLocation.longitude,
         destinationAddress: widget.destinationAddress,
@@ -253,6 +241,7 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
         destinationLongitude: widget.destinationLocation.longitude,
         rideOptionId: widget.ride.id,
         paymentMethod: widget.paymentMethod.name,
+        requestId: _bookingRequestId,
       );
 
       if (!mounted) return;
@@ -314,7 +303,9 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
     final bool isDarkMode = Theme.of(context).brightness == Brightness.dark;
     final Color backgroundColor = AlphaColors.background(context);
 
-    return Scaffold(
+    return PopScope(
+      canPop: !_isSubmittingRide,
+      child: Scaffold(
       backgroundColor: backgroundColor,
       body: Stack(
         children: [
@@ -394,6 +385,7 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -622,14 +614,12 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
                   ),
                 ),
                 child: _isSubmittingRide
-                    ? const SizedBox(
-                        width: 23,
-                        height: 23,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.5,
-                          color: Color(0xFF071007),
-                        ),
-                      )
+                    ? const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        SizedBox(width: 20, height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2)),
+                        SizedBox(width: 12),
+                        Flexible(child: Text('Requesting your ride…')),
+                      ])
                     : Row(
                         children: [
                           Expanded(
@@ -710,7 +700,7 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () {
+        onTap: _isSubmittingRide ? null : () {
           Navigator.pop(context);
         },
         child: SizedBox(
@@ -737,3 +727,4 @@ class _OrderConfirmationScreenState extends State<OrderConfirmationScreen> {
     }
   }
 }
+
